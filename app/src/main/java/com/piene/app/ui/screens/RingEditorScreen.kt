@@ -14,6 +14,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -313,13 +314,15 @@ fun RingEditorScreen(
             Spacer(Modifier.height(14.dp))
         }
 
-        // Live Ring Fan Preview Card (matching Screenshot 1!)
+        // Live Ring Fan Preview Card
         item {
             RingFanPreviewCard(
+                config = config,
                 ringName = name,
                 iconKey = iconKey,
                 items = items,
-                highlightedIndex = selectedItemIdx
+                highlightedIndex = selectedItemIdx,
+                onItemTap = { idx -> selectedItemIdx = idx }
             )
             Spacer(Modifier.height(6.dp))
         }
@@ -598,115 +601,219 @@ private fun RingButtonRowCard(
 
 @Composable
 private fun RingFanPreviewCard(
+    config: PieneConfig,
     ringName: String,
     iconKey: String,
     items: List<PieSliceItem>,
-    highlightedIndex: Int
+    highlightedIndex: Int,
+    onItemTap: (Int) -> Unit = {}
 ) {
     val context = LocalContext.current
+    val isSolidMerged = config.look.activeTheme == com.piene.app.model.PieThemeId.SOLID
+    val cust = config.look.currentCustomization()
     val primaryArgb = MaterialTheme.colorScheme.primary.toArgb()
     val onPrimaryArgb = MaterialTheme.colorScheme.onPrimary.toArgb()
     val surfaceArgb = MaterialTheme.colorScheme.surfaceContainerHigh.toArgb()
     val onSurfaceArgb = MaterialTheme.colorScheme.onSurface.toArgb()
 
-    val appDrawables: Map<String, Drawable?> = remember(items) {
-        items.mapNotNull { it.appPackage }
-            .distinct()
-            .associateWith { pkg -> AppAndShortcutRepository.loadAppIcon(context, pkg) }
+    val colors = remember(cust.colorStyle, primaryArgb, onPrimaryArgb, surfaceArgb, onSurfaceArgb) {
+        com.piene.app.overlay.PieMenuGeometry.resolvePieColors(
+            style = cust.colorStyle,
+            accentColor = primaryArgb,
+            onAccentColor = onPrimaryArgb,
+            surfaceColor = surfaceArgb,
+            onSurfaceColor = onSurfaceArgb
+        )
     }
+    val tooltipLabel = items.getOrNull(highlightedIndex)?.label ?: ringName.ifBlank { null }
 
     Box(
         modifier = Modifier
             .fillMaxWidth()
-            .height(215.dp)
+            .height(218.dp)
             .clip(RoundedCornerShape(24.dp))
-            .background(MaterialTheme.colorScheme.surfaceContainerLowest)
+            .background(
+                androidx.compose.ui.graphics.Brush.verticalGradient(
+                    listOf(
+                        MaterialTheme.colorScheme.surfaceContainer,
+                        MaterialTheme.colorScheme.surfaceContainerLowest
+                    )
+                )
+            )
     ) {
-        Canvas(modifier = Modifier.fillMaxSize()) {
+        Canvas(
+            modifier = Modifier
+                .fillMaxSize()
+                .pointerInput(items, isSolidMerged, cust.sliceGapDp) {
+                    detectTapGestures { offset ->
+                        if (items.isEmpty()) return@detectTapGestures
+                        val cx = size.width * 0.50f
+                        val cy = size.height
+                        val parentOuterR = size.height * 0.50f
+                        val fanInnerR = parentOuterR + 7.dp.toPx()
+                        val fanOuterR = fanInnerR + 40.dp.toPx()
+                        val dx = offset.x - cx
+                        val dy = offset.y - cy
+                        val dist = kotlin.math.hypot(dx, dy)
+                        if (dist in (fanInnerR - 8.dp.toPx())..(fanOuterR + 12.dp.toPx())) {
+                            val deg = Math.toDegrees(kotlin.math.atan2(dy.toDouble(), dx.toDouble())).toFloat()
+                            val parentMidAngle = -90f
+                            val gapDeg = if (isSolidMerged) 0f else {
+                                com.piene.app.overlay.PieMenuGeometry.computeSliceGapDeg(false, cust.sliceGapDp).coerceAtMost(4.5f)
+                            }
+                            val maxSpan = if (items.size <= 3) 66f else if (items.size <= 5) 100f else 132f
+                            val perDeg = (18.5f).coerceAtMost((maxSpan / items.size) - gapDeg).coerceAtLeast(13.5f)
+                            val totalSpan = items.size * perDeg + (items.size - 1) * gapDeg
+                            val startDeg = parentMidAngle - totalSpan / 2f
+                            val idx = ((deg - startDeg) / (perDeg + gapDeg)).toInt()
+                            if (idx in items.indices) onItemTap(idx)
+                        }
+                    }
+                }
+        ) {
             val nc: AndroidCanvas = drawContext.canvas.nativeCanvas
-            val cx = size.width * 0.45f
-            val cy = size.height * 1.05f
-            val parentInnerR = size.height * 0.30f
-            val parentOuterR = size.height * 0.65f
-            val parentMidAngle = -68f // tilts nicely up-right matching Screenshot 1
-            val parentHalfSweep = 16f
+            val cx = size.width * 0.50f
+            val cy = size.height
+            val parentInnerR = size.height * 0.24f
+            val parentOuterR = size.height * 0.50f
+            val parentMidAngle = -90f
+            val parentHalfSweep = 16.5f
+            val unitPx = (parentOuterR / 145f).coerceAtLeast(0.5f)
+
+            if (cust.dimPercent > 0) {
+                val dimPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    style = Paint.Style.FILL
+                    color = android.graphics.Color.argb(((cust.dimPercent / 100f) * 200f).toInt().coerceIn(0, 200), 8, 5, 4)
+                }
+                nc.drawRect(0f, 0f, size.width, size.height, dimPaint)
+            }
 
             val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
+            com.piene.app.overlay.PieMenuGeometry.applyShadow(fillPaint, cust.shadowPercent, cust.shadowSoftnessPercent, unitPx)
+            val bevelPaint = if (cust.bevelEnabled) {
+                Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    style = Paint.Style.STROKE
+                    color = android.graphics.Color.argb(72, 255, 255, 255)
+                    strokeWidth = (1.15f * unitPx).coerceAtLeast(0.8f)
+                }
+            } else null
 
-            // 1. Peach parent wedge
-            val parentPath = buildFanSectorPath(
+            // 1. Active parent ring wedge
+            val parentPath = com.piene.app.overlay.PieMenuGeometry.buildRoundedAnnularSector(
                 cx = cx,
                 cy = cy,
                 innerR = parentInnerR,
                 outerR = parentOuterR,
-                startDeg = parentMidAngle - parentHalfSweep,
-                sweepDeg = parentHalfSweep * 2f,
-                cornerR = 13.dp.toPx()
+                startAngleDeg = parentMidAngle - parentHalfSweep,
+                sweepAngleDeg = parentHalfSweep * 2f,
+                cornerRadius = (cust.cornerRadiusDp * unitPx).coerceAtLeast(6.dp.toPx())
             )
-            fillPaint.color = primaryArgb
+            fillPaint.color = colors.active
             nc.drawPath(parentPath, fillPaint)
+            if (bevelPaint != null) nc.drawPath(parentPath, bevelPaint)
 
-            // Parent ring icon
-            val parentIconR = (parentInnerR + parentOuterR) * 0.5f
+            val parentIconR = com.piene.app.overlay.PieMenuGeometry.centroidRadius(parentInnerR, parentOuterR, parentHalfSweep * 2f)
             val parentRad = Math.toRadians(parentMidAngle.toDouble())
             PieCanvasIcons.drawSliceIcon(
                 context = context,
                 canvas = nc,
-                slice = PieSliceItem(
-                    kind = SliceKind.RING,
-                    label = ringName,
-                    ringId = iconKey
-                ),
+                slice = PieSliceItem(kind = SliceKind.RING, label = ringName, ringId = iconKey),
                 cx = cx + cos(parentRad).toFloat() * parentIconR,
                 cy = cy + sin(parentRad).toFloat() * parentIconR,
-                sizePx = 20.dp.toPx(),
-                tintColor = onPrimaryArgb,
+                sizePx = (cust.iconSizeDp * unitPx).coerceIn(14.dp.toPx(), 24.dp.toPx()),
+                tintColor = colors.onActive,
                 ringIconKey = iconKey
             )
 
-            // 2. Curved fan of button wedges around the parent
+            // 2. Curved fan of button wedges around the parent (hovered tile pops on top!)
             val count = items.size
             if (count > 0) {
-                val fanInnerR = parentOuterR + 6.dp.toPx()
+                val fanInnerR = parentOuterR + 7.dp.toPx()
                 val fanOuterR = fanInnerR + 40.dp.toPx()
-                val gapDeg = 2.6f
-                val perDeg = 18.5f
+                val gapDeg = if (isSolidMerged) 0f else {
+                    com.piene.app.overlay.PieMenuGeometry.computeSliceGapDeg(false, cust.sliceGapDp).coerceAtMost(4.5f)
+                }
+                val maxSpan = if (count <= 3) 66f else if (count <= 5) 100f else 132f
+                val perDeg = (18.5f).coerceAtMost((maxSpan / count) - gapDeg).coerceAtLeast(13.5f)
                 val totalSpan = count * perDeg + (count - 1) * gapDeg
                 val startDeg = parentMidAngle - totalSpan / 2f
+                val fanCorner = (cust.cornerRadiusDp.coerceAtMost(24) * unitPx).coerceAtLeast(5.dp.toPx())
+                val fanEdgeCorner = fanCorner * 1.45f
 
-                items.forEachIndexed { idx, item ->
-                    val segStart = startDeg + idx * (perDeg + gapDeg)
-                    val segCenter = segStart + perDeg / 2f
-                    val isSelected = idx == highlightedIndex
-                    val extra = if (isSelected) 3.dp.toPx() else 0f
-
-                    val tilePath = buildFanSectorPath(
+                if (isSolidMerged) {
+                    val solidPath = com.piene.app.overlay.PieMenuGeometry.buildRoundedAnnularSector(
                         cx = cx,
                         cy = cy,
                         innerR = fanInnerR,
-                        outerR = fanOuterR + extra,
-                        startDeg = segStart,
-                        sweepDeg = perDeg,
-                        cornerR = 11.dp.toPx()
+                        outerR = fanOuterR,
+                        startAngleDeg = startDeg,
+                        sweepAngleDeg = totalSpan,
+                        cornerRadius = (fanCorner * 1.45f).coerceAtLeast(7.dp.toPx())
                     )
-                    fillPaint.color = if (isSelected) primaryArgb else surfaceArgb
-                    nc.drawPath(tilePath, fillPaint)
+                    fillPaint.color = colors.idle
+                    nc.drawPath(solidPath, fillPaint)
+                    if (bevelPaint != null) nc.drawPath(solidPath, bevelPaint)
+                }
 
-                    val midR = (fanInnerR + fanOuterR + extra) * 0.5f
+                val drawOrder = items.indices.sortedBy { if (it == highlightedIndex) 1 else 0 }
+                drawOrder.forEach { idx ->
+                    val item = items[idx]
+                    val isSelected = idx == highlightedIndex
+                    val nudge = if (!isSolidMerged && highlightedIndex in items.indices && !isSelected) {
+                        if (idx < highlightedIndex) -1.8f else 1.8f
+                    } else 0f
+                    val segCenter = startDeg + idx * (perDeg + gapDeg) + perDeg / 2f + nudge
+                    val effSweep = perDeg + if (isSelected) 3.4f else 0f
+                    val effInner = fanInnerR - if (isSelected) 2.dp.toPx() else 0f
+                    val effOuter = fanOuterR + if (isSelected) 7.dp.toPx() else 0f
+
+                    if (!isSolidMerged || isSelected) {
+                        val tilePath = com.piene.app.overlay.PieMenuGeometry.buildRoundedAnnularSector(
+                            cx = cx,
+                            cy = cy,
+                            innerR = effInner,
+                            outerR = effOuter,
+                            startAngleDeg = segCenter - effSweep / 2f,
+                            sweepAngleDeg = effSweep,
+                            cornerRadius = fanCorner,
+                            startEdgeCornerRadius = if (idx == 0) fanEdgeCorner else fanCorner,
+                            endEdgeCornerRadius = if (idx == items.lastIndex) fanEdgeCorner else fanCorner
+                        )
+                        fillPaint.color = if (isSelected) colors.active else colors.idle
+                        nc.drawPath(tilePath, fillPaint)
+                        if (bevelPaint != null) nc.drawPath(tilePath, bevelPaint)
+                    }
+
+                    val midR = com.piene.app.overlay.PieMenuGeometry.centroidRadius(effInner, effOuter, effSweep)
                     val rad = Math.toRadians(segCenter.toDouble())
-                    val ix = cx + cos(rad).toFloat() * midR
-                    val iy = cy + sin(rad).toFloat() * midR
-                    val iconSize = 24.dp.toPx()
                     PieCanvasIcons.drawSliceIcon(
                         context = context,
                         canvas = nc,
                         slice = item,
-                        cx = ix,
-                        cy = iy,
-                        sizePx = iconSize,
-                        tintColor = if (isSelected) onPrimaryArgb else onSurfaceArgb
+                        cx = cx + cos(rad).toFloat() * midR,
+                        cy = cy + sin(rad).toFloat() * midR,
+                        sizePx = ((cust.iconSizeDp * (if (isSelected) 1.04f else 0.88f)) * unitPx).coerceIn(14.dp.toPx(), 26.dp.toPx()),
+                        tintColor = if (isSelected) colors.onActive else colors.onIdle
                     )
                 }
+            }
+        }
+
+        if (!tooltipLabel.isNullOrBlank()) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .padding(top = 9.dp)
+                    .clip(RoundedCornerShape(999.dp))
+                    .background(androidx.compose.ui.graphics.Color(0xFFFFFCFA))
+                    .padding(horizontal = 14.dp, vertical = 5.dp)
+            ) {
+                Text(
+                    text = tooltipLabel,
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = androidx.compose.ui.graphics.Color(0xFF1E120E)
+                )
             }
         }
     }

@@ -779,63 +779,121 @@ fun RingEditorBottomSheet(
                 modifier = Modifier.fillMaxWidth()
             )
 
-            // Live dark preview card showing the peach wedge + curved button fan (matching Sensu!)
+            // Live preview card matching active pie theme & look settings
             if (items.isNotEmpty()) {
-                val accent = MaterialTheme.colorScheme.primary
-                val onAccent = MaterialTheme.colorScheme.onPrimary
-                val tileSurface = Color(0xFF3A2C26)
-                val onSurface = Color(0xFFDCCAC3)
+                val cust = config.look.currentCustomization()
+                val colors = com.piene.app.overlay.PieMenuGeometry.resolvePieColors(
+                    style = cust.colorStyle,
+                    accentColor = MaterialTheme.colorScheme.primary.toArgb(),
+                    onAccentColor = MaterialTheme.colorScheme.onPrimary.toArgb(),
+                    surfaceColor = MaterialTheme.colorScheme.surfaceContainerHigh.toArgb(),
+                    onSurfaceColor = MaterialTheme.colorScheme.onSurface.toArgb()
+                )
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(172.dp)
                         .clip(RoundedCornerShape(22.dp))
-                        .background(MaterialTheme.colorScheme.surfaceContainerLowest)
+                        .background(
+                            androidx.compose.ui.graphics.Brush.verticalGradient(
+                                listOf(
+                                    MaterialTheme.colorScheme.surfaceContainer,
+                                    MaterialTheme.colorScheme.surfaceContainerLowest
+                                )
+                            )
+                        )
                 ) {
                     Canvas(modifier = Modifier.fillMaxWidth().height(172.dp)) {
-                        val cx = size.width * 0.68f
-                        val cy = size.height * 0.72f
-                        val wInner = 10.dp.toPx()
-                        val wOuter = 54.dp.toPx()
-                        val wedgePath = buildRingPreviewSector(cx, cy, wInner, wOuter, 196f, 52f)
-                        drawPath(wedgePath, color = accent)
+                        val nc = drawContext.canvas.nativeCanvas
+                        val cx = size.width * 0.50f
+                        val cy = size.height
+                        val wInner = 28.dp.toPx()
+                        val wOuter = 74.dp.toPx()
+                        val unitPx = (wOuter / 110f).coerceAtLeast(0.45f)
+                        val fillPaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+                            style = android.graphics.Paint.Style.FILL
+                        }
+                        com.piene.app.overlay.PieMenuGeometry.applyShadow(fillPaint, cust.shadowPercent, cust.shadowSoftnessPercent, unitPx)
+                        val bevelPaint = if (cust.bevelEnabled) {
+                            android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+                                style = android.graphics.Paint.Style.STROKE
+                                color = android.graphics.Color.argb(72, 255, 255, 255)
+                                strokeWidth = (1.15f * unitPx).coerceAtLeast(0.8f)
+                            }
+                        } else null
 
-                        val wDenom = (wOuter * wOuter - wInner * wInner).coerceAtLeast(1f)
-                        val wMidR = (2f / 3f) * (wOuter * wOuter * wOuter - wInner * wInner * wInner) / wDenom
-                        val wRad = Math.toRadians(222.0)
+                        val wedgePath = com.piene.app.overlay.PieMenuGeometry.buildRoundedAnnularSector(
+                            cx = cx, cy = cy, innerR = wInner, outerR = wOuter,
+                            startAngleDeg = 248f, sweepAngleDeg = 44f,
+                            cornerRadius = (cust.cornerRadiusDp * unitPx).coerceAtLeast(5.dp.toPx())
+                        )
+                        fillPaint.color = colors.active
+                        nc.drawPath(wedgePath, fillPaint)
+                        if (bevelPaint != null) nc.drawPath(wedgePath, bevelPaint)
+
+                        val wMidR = com.piene.app.overlay.PieMenuGeometry.centroidRadius(wInner, wOuter, 44f)
+                        val wRad = Math.toRadians(270.0)
                         com.piene.app.overlay.PieCanvasIcons.drawSliceIcon(
                             context = context,
-                            canvas = drawContext.canvas.nativeCanvas,
+                            canvas = nc,
                             slice = PieSliceItem(kind = SliceKind.RING, label = name),
                             cx = cx + kotlin.math.cos(wRad).toFloat() * wMidR,
                             cy = cy + kotlin.math.sin(wRad).toFloat() * wMidR,
                             sizePx = 17.dp.toPx(),
-                            tintColor = onAccent.toArgb(),
+                            tintColor = colors.onActive,
                             ringIconKey = iconKey
                         )
 
-                        val fInner = 60.dp.toPx()
-                        val fOuter = 96.dp.toPx()
+                        val isSolidMerged = config.look.activeTheme == com.piene.app.model.PieThemeId.SOLID
+                        val fInner = 81.dp.toPx()
+                        val fOuter = 118.dp.toPx()
                         val shown = items.take(7)
-                        val gapDeg = 2.4f
+                        val gapDeg = if (isSolidMerged) 0f else {
+                            com.piene.app.overlay.PieMenuGeometry.computeSliceGapDeg(false, cust.sliceGapDp).coerceAtMost(4.5f)
+                        }
                         val span = (shown.size * 24f).coerceIn(50f, 128f)
                         val step = ((span / shown.size) - gapDeg).coerceAtLeast(12f)
-                        val startDeg = 222f - span / 2f
+                        val totalFanSpan = shown.size * step + (shown.size - 1) * gapDeg
+                        val startDeg = 270f - totalFanSpan / 2f
+                        val fanCorner = (cust.cornerRadiusDp.coerceAtMost(24) * unitPx).coerceAtLeast(4.dp.toPx())
+                        val fanEdgeCorner = fanCorner * 1.45f
+
+                        if (isSolidMerged) {
+                            val solidPath = com.piene.app.overlay.PieMenuGeometry.buildRoundedAnnularSector(
+                                cx = cx, cy = cy, innerR = fInner, outerR = fOuter,
+                                startAngleDeg = startDeg, sweepAngleDeg = totalFanSpan,
+                                cornerRadius = (fanCorner * 1.45f).coerceAtLeast(6.dp.toPx())
+                            )
+                            fillPaint.color = colors.idle
+                            nc.drawPath(solidPath, fillPaint)
+                            if (bevelPaint != null) nc.drawPath(solidPath, bevelPaint)
+                        }
+
                         shown.forEachIndexed { idx, item ->
                             val sDeg = startDeg + idx * (step + gapDeg)
                             val cDeg = sDeg + step / 2f
-                            drawPath(buildRingPreviewSector(cx, cy, fInner, fOuter, sDeg, step), color = tileSurface)
-                            val denom = (fOuter * fOuter - fInner * fInner).coerceAtLeast(1f)
-                            val midR = (2f / 3f) * (fOuter * fOuter * fOuter - fInner * fInner * fInner) / denom
+                            if (!isSolidMerged) {
+                                val tilePath = com.piene.app.overlay.PieMenuGeometry.buildRoundedAnnularSector(
+                                    cx = cx, cy = cy, innerR = fInner, outerR = fOuter,
+                                    startAngleDeg = sDeg, sweepAngleDeg = step,
+                                    cornerRadius = fanCorner,
+                                    startEdgeCornerRadius = if (idx == 0) fanEdgeCorner else fanCorner,
+                                    endEdgeCornerRadius = if (idx == shown.lastIndex) fanEdgeCorner else fanCorner
+                                )
+                                fillPaint.color = colors.idle
+                                nc.drawPath(tilePath, fillPaint)
+                                if (bevelPaint != null) nc.drawPath(tilePath, bevelPaint)
+                            }
+                            val midR = com.piene.app.overlay.PieMenuGeometry.centroidRadius(fInner, fOuter, step)
                             val rad = Math.toRadians(cDeg.toDouble())
                             com.piene.app.overlay.PieCanvasIcons.drawSliceIcon(
                                 context = context,
-                                canvas = drawContext.canvas.nativeCanvas,
+                                canvas = nc,
                                 slice = item,
                                 cx = cx + kotlin.math.cos(rad).toFloat() * midR,
                                 cy = cy + kotlin.math.sin(rad).toFloat() * midR,
-                                sizePx = 18.dp.toPx(),
-                                tintColor = onSurface.toArgb()
+                                sizePx = (cust.iconSizeDp * 0.86f * unitPx).coerceIn(13.dp.toPx(), 21.dp.toPx()),
+                                tintColor = colors.onIdle
                             )
                         }
                     }

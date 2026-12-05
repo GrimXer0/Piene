@@ -95,8 +95,8 @@ fun OuterRingScreen(
             PienePiePreviewCard(
                 config = config,
                 highlightedIndex = -1,
-                orientation = PiePreviewOrientation.RIGHT_EDGE,
-                height = 235.dp
+                orientation = PiePreviewOrientation.BOTTOM_EDGE,
+                height = 212.dp
             )
         }
 

@@ -465,10 +465,11 @@ private fun PieneAppRoot() {
                             config = config,
                             onBack = { showSlidersScreen = false },
                             onUpdateSliders = { top, middle, bottom ->
+                                val prev = config
                                 repo.update { it.copy(topSlider = top, middleSlider = middle, bottomSlider = bottom) }
-                                ensurePermissionForSlider(top, forcePrompt = true) ||
-                                    ensurePermissionForSlider(middle, forcePrompt = true) ||
-                                    ensurePermissionForSlider(bottom, forcePrompt = true)
+                                if (top != prev.topSlider) ensurePermissionForSlider(top, forcePrompt = true)
+                                if (middle != prev.middleSlider) ensurePermissionForSlider(middle, forcePrompt = true)
+                                if (bottom != prev.bottomSlider) ensurePermissionForSlider(bottom, forcePrompt = true)
                             },
                             onToggleTapToSet = { enabled ->
                                 repo.update { it.copy(sliderTapToSet = enabled) }

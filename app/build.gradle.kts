@@ -29,19 +29,32 @@ android {
     }
 
     signingConfigs {
+        create("debugConfig") {
+            storeFile = file("${rootDir}/debug.keystore")
+            storePassword = "android"
+            keyAlias = "androiddebugkey"
+            keyPassword = "android"
+        }
         create("release") {
-            storeFile = rootProject.file(
-                (System.getenv("PIENE_STORE_FILE") as String?)
-                    ?: keystoreProperties.getProperty("storeFile", "keystore/piene-release.jks")
-            )
-            storePassword = (System.getenv("PIENE_STORE_PASSWORD") as String?)
+            val releaseStorePassword = (System.getenv("PIENE_STORE_PASSWORD") as String?)
                 ?: keystoreProperties.getProperty("storePassword")
-                ?: error("Set PIENE_STORE_PASSWORD or create keystore.properties (gitignored) with release signing credentials")
-            keyAlias = (System.getenv("PIENE_KEY_ALIAS") as String?)
-                ?: keystoreProperties.getProperty("keyAlias", "piene")
-            keyPassword = (System.getenv("PIENE_KEY_PASSWORD") as String?)
+            val releaseKeyPassword = (System.getenv("PIENE_KEY_PASSWORD") as String?)
                 ?: keystoreProperties.getProperty("keyPassword")
-                ?: error("Set PIENE_KEY_PASSWORD or create keystore.properties (gitignored) with release signing credentials")
+            if (releaseStorePassword != null && releaseKeyPassword != null) {
+                storeFile = rootProject.file(
+                    (System.getenv("PIENE_STORE_FILE") as String?)
+                        ?: keystoreProperties.getProperty("storeFile", "keystore/piene-release.jks")
+                )
+                storePassword = releaseStorePassword
+                keyAlias = (System.getenv("PIENE_KEY_ALIAS") as String?)
+                    ?: keystoreProperties.getProperty("keyAlias", "piene")
+                keyPassword = releaseKeyPassword
+            } else {
+                storeFile = file("${rootDir}/debug.keystore")
+                storePassword = "android"
+                keyAlias = "androiddebugkey"
+                keyPassword = "android"
+            }
             enableV1Signing = true
             enableV2Signing = true
             enableV3Signing = true
@@ -50,7 +63,7 @@ android {
 
     buildTypes {
         debug {
-            signingConfig = signingConfigs.getByName("release")
+            signingConfig = signingConfigs.getByName("debugConfig")
         }
         release {
             isMinifyEnabled = true

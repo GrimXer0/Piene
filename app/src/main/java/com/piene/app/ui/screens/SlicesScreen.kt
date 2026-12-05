@@ -21,7 +21,9 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -169,8 +171,8 @@ fun SlicesScreen(
             PienePiePreviewCard(
                 config = config,
                 highlightedIndex = if (config.slices.isNotEmpty()) safeSelected else -1,
-                orientation = PiePreviewOrientation.RIGHT_EDGE,
-                height = 235.dp,
+                orientation = PiePreviewOrientation.BOTTOM_EDGE,
+                height = 212.dp,
                 onSliceTap = { idx -> selectedIdx = idx }
             )
         }
@@ -400,13 +402,15 @@ fun SlicesScreen(
                     }
                 }
 
-                // Zoomed-in Pie Preview centered on this slice!
+                // Expanded live preview for rings & modules, or zoomed preview for single slices
                 PienePiePreviewCard(
                     config = config,
                     highlightedIndex = editingTargetIdx,
-                    orientation = PiePreviewOrientation.RIGHT_EDGE,
-                    height = 178.dp,
-                    zoomToHighlighted = true
+                    orientation = PiePreviewOrientation.BOTTOM_EDGE,
+                    height = if (isContainerSlice) 206.dp else 178.dp,
+                    zoomToHighlighted = !isContainerSlice,
+                    autoExpandHighlighted = isContainerSlice,
+                    interactive = isContainerSlice
                 )
 
                 if (isContainerSlice) {
@@ -737,6 +741,7 @@ fun SlicesScreen(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
                     .padding(horizontal = 20.dp, vertical = 8.dp),
                 verticalArrangement = Arrangement.spacedBy(14.dp)
             ) {
@@ -749,6 +754,31 @@ fun SlicesScreen(
                     text = "Push out through its slice for media controls, and past them to the seek bar.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+
+                val existingNpIdx = config.slices.indexOfFirst {
+                    it.kind == SliceKind.MODULE && it.module == ModuleType.NOW_PLAYING
+                }
+                val previewNpConfig = if (existingNpIdx >= 0) {
+                    config
+                } else {
+                    config.copy(
+                        slices = listOf(
+                            PieSliceItem(
+                                id = "preview_np",
+                                kind = SliceKind.MODULE,
+                                label = "Now playing",
+                                module = ModuleType.NOW_PLAYING
+                            )
+                        )
+                    )
+                }
+                PienePiePreviewCard(
+                    config = previewNpConfig,
+                    highlightedIndex = if (existingNpIdx >= 0) existingNpIdx else 0,
+                    orientation = PiePreviewOrientation.BOTTOM_EDGE,
+                    height = 206.dp,
+                    autoExpandHighlighted = true
                 )
 
                 Text("Seek bar", style = MaterialTheme.typography.titleMedium)

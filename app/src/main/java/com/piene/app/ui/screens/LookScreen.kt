@@ -64,6 +64,7 @@ import com.piene.app.ui.components.PieneSectionLabel
 import com.piene.app.ui.components.PieneSegmentedPills
 import com.piene.app.ui.components.PieneOption
 import com.piene.app.ui.components.PieneSwitch
+import com.piene.app.ui.components.PieneSwitchCardRow
 import kotlin.math.roundToInt
 
 @Composable
@@ -89,9 +90,10 @@ fun LookScreen(
             )
             PienePiePreviewCard(
                 config = config,
-                highlightedIndex = if (config.slices.isNotEmpty()) previewHighlight else -1,
+                highlightedIndex = if (config.slices.isNotEmpty()) previewHighlight.coerceIn(0, config.slices.lastIndex) else -1,
                 orientation = PiePreviewOrientation.BOTTOM_EDGE,
-                height = 195.dp,
+                height = 206.dp,
+                replayMotionKey = look.activeTheme,
                 onSliceTap = { previewHighlight = it }
             )
             Spacer(Modifier.height(10.dp))
@@ -454,6 +456,16 @@ fun LookScreen(
                     onSelect = { mode -> onUpdateLook { it.copy(centerMode = mode) } }
                 )
             }
+        }
+
+        item {
+            PieneSwitchCardRow(
+                icon = PieneIcons.Info,
+                title = "Show label in center",
+                subtitle = "Show the selected option in the center of the pie instead of above it",
+                checked = look.showLabelInCenter,
+                onCheckedChange = { checked -> onUpdateLook { it.copy(showLabelInCenter = checked) } }
+            )
         }
 
         item {

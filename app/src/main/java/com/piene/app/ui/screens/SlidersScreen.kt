@@ -14,7 +14,9 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -95,8 +97,8 @@ fun SlidersScreen(
             PienePiePreviewCard(
                 config = config,
                 highlightedIndex = -1,
-                orientation = PiePreviewOrientation.RIGHT_EDGE,
-                height = 245.dp
+                orientation = PiePreviewOrientation.BOTTOM_EDGE,
+                height = 214.dp
             )
         }
 
@@ -161,6 +163,7 @@ fun SlidersScreen(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
                     .padding(horizontal = 20.dp, vertical = 8.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
@@ -236,10 +239,10 @@ fun SlidersScreen(
 
 private fun sliderBandIcon(kind: SliderKind): ImageVector = when (kind) {
     SliderKind.OFF -> PieneIcons.Dnd
-    SliderKind.BRIGHTNESS -> PieneIcons.Sparkles
+    SliderKind.BRIGHTNESS -> PieneIcons.Brightness
     SliderKind.MEDIA_VOLUME -> PieneIcons.VolumeUp
     SliderKind.RING_VOLUME -> PieneIcons.Notifications
-    SliderKind.ALARM_VOLUME -> PieneIcons.Disc
+    SliderKind.ALARM_VOLUME -> PieneIcons.Alarm
     SliderKind.FLASHLIGHT -> PieneIcons.Flashlight
     SliderKind.MEDIA_SEEK -> PieneIcons.Play
 }

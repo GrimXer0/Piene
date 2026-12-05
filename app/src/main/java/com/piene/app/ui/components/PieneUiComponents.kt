@@ -3,18 +3,12 @@ package com.piene.app.ui.components
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.drawable.Drawable
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
-import androidx.compose.animation.expandHorizontally
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.shrinkHorizontally
 import androidx.compose.foundation.Canvas as ComposeCanvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -32,9 +26,12 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
@@ -42,6 +39,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
+import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -51,18 +49,26 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -71,6 +77,9 @@ import com.piene.app.model.BuiltInAction
 import com.piene.app.model.ModuleType
 import com.piene.app.model.PieSliceItem
 import com.piene.app.model.SliceKind
+import kotlin.math.ceil
+import kotlin.math.floor
+import kotlin.math.roundToInt
 
 enum class MainTab(val label: String, val icon: ImageVector) {
     HOME("Home", PieneIcons.Home),
@@ -709,42 +718,69 @@ private fun <T> verticalOptionList(
     onSelect: (T) -> Unit,
     modifier: Modifier
 ) {
-    // Inset well: a step darker than the enclosing card by lerping its own color
-    // toward black (0.10f) — the same recessed panel used by the horizontal
-    // pills and handle tiles, kept identical so every selector matches.
-    val cardColor = MaterialTheme.colorScheme.surfaceContainer
-    val wellColor = lerp(cardColor, Color.Black, 0.10f)
-    val rowShape = RoundedCornerShape(16.dp)
+    val colorScheme = MaterialTheme.colorScheme
+    val outerCorner = 20.dp
+    val innerCorner = 6.dp
+    val total = options.size
 
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(20.dp))
-            .background(wellColor)
-            .border(
-                width = 1.dp,
-                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f),
-                shape = RoundedCornerShape(20.dp)
-            )
-            .padding(8.dp)
+            .selectableGroup(),
+        verticalArrangement = Arrangement.spacedBy(2.5.dp)
     ) {
         options.forEachIndexed { index, option ->
             val isSelected = selected != null && option.value == selected
-            // Smooth tone + text/color transition on selection change
-            val bgColor by animateColorAsState(
-                targetValue = if (isSelected) MaterialTheme.colorScheme.primaryContainer else wellColor,
+            val isFirst = index == 0
+            val isLast = index == total - 1
+
+            // Material 3 Expressive segmented shape morph: inner seams round out on selection
+            val topCorner by animateDpAsState(
+                targetValue = if (isFirst || isSelected) outerCorner else innerCorner,
                 animationSpec = spring(
-                    dampingRatio = Spring.DampingRatioMediumBouncy,
+                    dampingRatio = 0.78f,
+                    stiffness = Spring.StiffnessMediumLow
+                ),
+                label = "rowTopCorner$index"
+            )
+            val bottomCorner by animateDpAsState(
+                targetValue = if (isLast || isSelected) outerCorner else innerCorner,
+                animationSpec = spring(
+                    dampingRatio = 0.78f,
+                    stiffness = Spring.StiffnessMediumLow
+                ),
+                label = "rowBottomCorner$index"
+            )
+            val rowShape = RoundedCornerShape(
+                topStart = topCorner,
+                topEnd = topCorner,
+                bottomStart = bottomCorner,
+                bottomEnd = bottomCorner
+            )
+
+            // Semantic M3 tonal container surfaces (no hardcoded black lerp)
+            val bgColor by animateColorAsState(
+                targetValue = if (isSelected) colorScheme.primaryContainer
+                else colorScheme.surfaceContainerHigh,
+                animationSpec = spring(
+                    dampingRatio = Spring.DampingRatioNoBouncy,
                     stiffness = Spring.StiffnessMediumLow
                 ),
                 label = "rowBg$index"
             )
             val titleColor by animateColorAsState(
-                targetValue = if (isSelected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface,
-                animationSpec = tween(240),
+                targetValue = if (isSelected) colorScheme.onPrimaryContainer
+                else colorScheme.onSurface,
+                animationSpec = tween(200),
                 label = "rowTitle$index"
             )
-            val check by animateFloatAsState(
+            val subtitleColor by animateColorAsState(
+                targetValue = if (isSelected) colorScheme.onPrimaryContainer.copy(alpha = 0.80f)
+                else colorScheme.onSurfaceVariant,
+                animationSpec = tween(200),
+                label = "rowSubtitle$index"
+            )
+            val checkProgress by animateFloatAsState(
                 targetValue = if (isSelected) 1f else 0f,
                 animationSpec = spring(
                     dampingRatio = Spring.DampingRatioMediumBouncy,
@@ -752,43 +788,118 @@ private fun <T> verticalOptionList(
                 ),
                 label = "rowCheck$index"
             )
-            if (index > 0) Spacer(Modifier.height(8.dp))
+
+            val interactionSource = remember { MutableInteractionSource() }
+            val pressed by interactionSource.collectIsPressedAsState()
+            val pressScale by animateFloatAsState(
+                targetValue = if (pressed) 0.985f else 1f,
+                animationSpec = spring(
+                    dampingRatio = Spring.DampingRatioMediumBouncy,
+                    stiffness = Spring.StiffnessMedium
+                ),
+                label = "rowPress$index"
+            )
+            val tagKey = option.label.lowercase().replace(Regex("[^a-z0-9]+"), "_").trim('_')
+
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .heightIn(min = 56.dp)
+                    .graphicsLayer {
+                        scaleX = pressScale
+                        scaleY = pressScale
+                    }
                     .clip(rowShape)
                     .background(bgColor)
-                    .pieneBounceClickable(pressedScale = 0.985f) { onSelect(option.value) }
-                    .padding(horizontal = 12.dp, vertical = 13.dp),
+                    .selectable(
+                        selected = isSelected,
+                        onClick = { onSelect(option.value) },
+                        role = Role.RadioButton,
+                        interactionSource = interactionSource,
+                        indication = ripple(
+                            color = if (isSelected) colorScheme.onPrimaryContainer else colorScheme.primary
+                        )
+                    )
+                    .padding(horizontal = 16.dp, vertical = 12.dp)
+                    .testTag("vertical_option_$tagKey"),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                PieneIconBadge(icon = option.icon, highlighted = isSelected, size = 38.dp)
-                Spacer(Modifier.width(12.dp))
+                PieneIconBadge(
+                    icon = option.icon,
+                    highlighted = isSelected,
+                    size = 40.dp
+                )
+                Spacer(Modifier.width(16.dp))
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
                         text = option.label,
                         style = MaterialTheme.typography.titleMedium,
+                        fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
                         color = titleColor,
-                        maxLines = 1
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                     if (!option.subtitle.isNullOrBlank()) {
+                        Spacer(Modifier.height(1.dp))
                         Text(
                             text = option.subtitle,
                             style = MaterialTheme.typography.bodySmall,
-                            color = if (isSelected) titleColor.copy(alpha = 0.8f)
-                            else MaterialTheme.colorScheme.onSurfaceVariant
+                            color = subtitleColor,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
                 }
-                // Check fades + scales in with a bouncy expressive spring
-                if (check > 0.01f) {
-                    Icon(
-                        imageVector = PieneIcons.CheckCircle,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = check),
-                        modifier = Modifier
-                            .size(20.dp * (0.6f + 0.4f * check))
-                    )
+                Spacer(Modifier.width(12.dp))
+                // Fixed-width M3 single-choice radio -> filled check badge (zero horizontal reflow)
+                val ringOutlineColor = colorScheme.outline.copy(alpha = 0.72f)
+                val badgeFillColor = colorScheme.primary
+                val checkStrokeColor = colorScheme.onPrimary
+                ComposeCanvas(modifier = Modifier.size(22.dp)) {
+                    val p = checkProgress.coerceIn(0f, 1.15f)
+                    val clampedP = p.coerceIn(0f, 1f)
+                    val cx = size.width / 2f
+                    val cy = size.height / 2f
+                    val maxR = size.minDimension / 2f
+
+                    // Unselected M3 radio ring fades out as filled check circle scales in
+                    val ringAlpha = (1f - clampedP * 1.4f).coerceIn(0f, 1f)
+                    if (ringAlpha > 0.01f) {
+                        val strokePx = 1.8.dp.toPx()
+                        drawCircle(
+                            color = ringOutlineColor.copy(alpha = ringOutlineColor.alpha * ringAlpha),
+                            radius = maxR - strokePx / 2f,
+                            center = Offset(cx, cy),
+                            style = Stroke(width = strokePx)
+                        )
+                    }
+
+                    // Selected M3 filled primary circle + crisp onPrimary checkmark
+                    if (p > 0.01f) {
+                        val fillR = (maxR * (0.45f + 0.55f * p)).coerceAtMost(maxR * 1.06f)
+                        drawCircle(
+                            color = badgeFillColor.copy(alpha = clampedP),
+                            radius = fillR,
+                            center = Offset(cx, cy)
+                        )
+                        val checkAlpha = ((clampedP - 0.25f) / 0.75f).coerceIn(0f, 1f)
+                        if (checkAlpha > 0.01f) {
+                            val checkPath = Path().apply {
+                                moveTo(cx - maxR * 0.40f, cy + maxR * 0.02f)
+                                lineTo(cx - maxR * 0.12f, cy + maxR * 0.30f)
+                                lineTo(cx + maxR * 0.42f, cy - maxR * 0.26f)
+                            }
+                            drawPath(
+                                path = checkPath,
+                                color = checkStrokeColor.copy(alpha = checkAlpha),
+                                style = Stroke(
+                                    width = 2.1.dp.toPx(),
+                                    cap = StrokeCap.Round,
+                                    join = StrokeJoin.Round
+                                )
+                            )
+                        }
+                    }
                 }
             }
         }
@@ -802,111 +913,168 @@ fun PieneFloatingBottomBar(
     onQuickPractice: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val tabs = MainTab.entries
+    val colorScheme = MaterialTheme.colorScheme
+    val pillColor = colorScheme.primaryContainer
+    val activeTint = colorScheme.onPrimaryContainer
+    val idleTint = colorScheme.onSurfaceVariant
+    val extraWeight = 1.05f
+
+    // Single synchronized spring curve for both slot weights and the sliding highlight pill
+    // so total weight stays mathematically constant on every frame with zero jitter.
+    val barSpring = remember {
+        spring<Float>(
+            dampingRatio = 0.86f,
+            stiffness = 380f
+        )
+    }
+
+    val tabProgress = tabs.map { tab ->
+        animateFloatAsState(
+            targetValue = if (tab == currentTab) 1f else 0f,
+            animationSpec = barSpring,
+            label = "tabProgress_${tab.name}"
+        )
+    }
+
+    val pillPos by animateFloatAsState(
+        targetValue = currentTab.ordinal.toFloat(),
+        animationSpec = barSpring,
+        label = "tabPillPos"
+    )
+
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .padding(horizontal = 30.dp, vertical = 14.dp),
+            .padding(horizontal = 20.dp, vertical = 14.dp),
         horizontalArrangement = Arrangement.Center,
         verticalAlignment = Alignment.CenterVertically
     ) {
-        // Floating pill tab container with expressive morphing highlight expansion
+        // Floating pill tab container with continuous fluid sliding highlight pill
         Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .clip(RoundedCornerShape(999.dp))
-                .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+                .background(colorScheme.surfaceContainerHigh)
                 .border(
                     width = 1.dp,
-                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f),
+                    color = colorScheme.outlineVariant.copy(alpha = 0.35f),
                     shape = RoundedCornerShape(999.dp)
                 )
-                .padding(horizontal = 8.dp, vertical = 8.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
+                .padding(6.dp)
+                .selectableGroup()
+                .drawBehind {
+                    val count = tabs.size
+                    val lefts = FloatArray(count)
+                    val widths = FloatArray(count)
+                    var totalWeight = 0f
+                    for (i in 0 until count) {
+                        totalWeight += 1f + extraWeight * tabProgress[i].value.coerceIn(0f, 1f)
+                    }
+                    val safeTotal = totalWeight.coerceAtLeast(1f)
+                    var x = 0f
+                    for (i in 0 until count) {
+                        val w = size.width * ((1f + extraWeight * tabProgress[i].value.coerceIn(0f, 1f)) / safeTotal)
+                        lefts[i] = x
+                        widths[i] = w
+                        x += w
+                    }
+                    val clampedPos = pillPos.coerceIn(0f, (count - 1).toFloat())
+                    val idxLow = floor(clampedPos).toInt().coerceIn(0, count - 1)
+                    val idxHigh = ceil(clampedPos).toInt().coerceIn(0, count - 1)
+                    val frac = clampedPos - idxLow
+                    val pillLeft = lefts[idxLow] + (lefts[idxHigh] - lefts[idxLow]) * frac
+                    val pillWidth = widths[idxLow] + (widths[idxHigh] - widths[idxLow]) * frac
+                    val cornerR = size.height / 2f
+                    drawRoundRect(
+                        color = pillColor,
+                        topLeft = Offset(pillLeft, 0f),
+                        size = Size(pillWidth, size.height),
+                        cornerRadius = CornerRadius(cornerR, cornerR)
+                    )
+                },
             verticalAlignment = Alignment.CenterVertically
         ) {
-            MainTab.entries.forEach { tab ->
+            tabs.forEachIndexed { index, tab ->
                 val selected = tab == currentTab
-                val pillBg by animateColorAsState(
-                    targetValue = if (selected) MaterialTheme.colorScheme.primaryContainer else Color.Transparent,
-                    animationSpec = spring(
-                        dampingRatio = Spring.DampingRatioNoBouncy,
-                        stiffness = Spring.StiffnessMediumLow
-                    ),
-                    label = "tabBg"
-                )
-                val contentTint by animateColorAsState(
-                    targetValue = if (selected) MaterialTheme.colorScheme.onPrimaryContainer
-                    else MaterialTheme.colorScheme.onSurfaceVariant,
-                    animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
-                    label = "tabTint"
-                )
-                val horizPad by animateDpAsState(
-                    targetValue = if (selected) 14.dp else 11.dp,
-                    animationSpec = spring(
-                        dampingRatio = Spring.DampingRatioLowBouncy,
-                        stiffness = Spring.StiffnessMediumLow
-                    ),
-                    label = "tabPad"
-                )
-                val iconScale by animateFloatAsState(
-                    targetValue = if (selected) 1.08f else 1f,
+                val progress = tabProgress[index].value.coerceIn(0f, 1f)
+                val contentTint = lerp(idleTint, activeTint, progress)
+
+                val interactionSource = remember { MutableInteractionSource() }
+                val pressed by interactionSource.collectIsPressedAsState()
+                val pressScale by animateFloatAsState(
+                    targetValue = if (pressed) 0.94f else 1f,
                     animationSpec = spring(
                         dampingRatio = Spring.DampingRatioMediumBouncy,
                         stiffness = Spring.StiffnessMedium
                     ),
-                    label = "tabIconScale"
+                    label = "tabPress_${tab.name}"
                 )
 
-                Row(
+                Box(
                     modifier = Modifier
-                        .pieneBounceClickable(pressedScale = 0.93f) { onSelectTab(tab) }
+                        .weight(1f + extraWeight * progress)
+                        .height(48.dp)
+                        .graphicsLayer {
+                            scaleX = pressScale
+                            scaleY = pressScale
+                        }
                         .clip(RoundedCornerShape(999.dp))
-                        .background(pillBg)
-                        .animateContentSize(
-                            animationSpec = spring(
-                                dampingRatio = Spring.DampingRatioLowBouncy,
-                                stiffness = Spring.StiffnessMediumLow
+                        .selectable(
+                            selected = selected,
+                            onClick = { onSelectTab(tab) },
+                            role = Role.Tab,
+                            interactionSource = interactionSource,
+                            indication = ripple(
+                                color = if (selected) activeTint else colorScheme.primary
                             )
                         )
-                        .padding(horizontal = horizPad, vertical = 13.dp),
-                    verticalAlignment = Alignment.CenterVertically
+                        .testTag("nav_tab_${tab.name.lowercase()}"),
+                    contentAlignment = Alignment.Center
                 ) {
-                    Icon(
-                        imageVector = tab.icon,
-                        contentDescription = tab.label,
-                        tint = contentTint,
-                        modifier = Modifier
-                            .size(22.dp)
-                            .graphicsLayer {
-                                scaleX = iconScale
-                                scaleY = iconScale
-                            }
-                    )
-                    AnimatedVisibility(
-                        visible = selected,
-                        enter = expandHorizontally(
-                            animationSpec = spring(
-                                dampingRatio = Spring.DampingRatioLowBouncy,
-                                stiffness = Spring.StiffnessMediumLow
-                            ),
-                            expandFrom = Alignment.Start
-                        ) + fadeIn(tween(180)),
-                        exit = shrinkHorizontally(
-                            animationSpec = spring(
-                                dampingRatio = Spring.DampingRatioNoBouncy,
-                                stiffness = Spring.StiffnessMedium
-                            ),
-                            shrinkTowards = Alignment.Start
-                        ) + fadeOut(tween(110))
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.Center
                     ) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Spacer(Modifier.width(6.dp))
-                            Text(
-                                text = tab.label,
-                                style = MaterialTheme.typography.labelLarge,
-                                color = contentTint,
-                                maxLines = 1
-                            )
+                        Icon(
+                            imageVector = tab.icon,
+                            contentDescription = tab.label,
+                            tint = contentTint,
+                            modifier = Modifier
+                                .size(22.dp)
+                                .graphicsLayer {
+                                    val s = 1f + 0.06f * progress
+                                    scaleX = s
+                                    scaleY = s
+                                }
+                        )
+                        // Zero-recomposition layout-phase label reveal synced 1:1 with the sliding pill
+                        Box(
+                            modifier = Modifier
+                                .layout { measurable, constraints ->
+                                    val placeable = measurable.measure(constraints.copy(minWidth = 0))
+                                    val w = (placeable.width * progress).roundToInt()
+                                    layout(w, placeable.height) {
+                                        if (w > 0) {
+                                            placeable.placeRelativeWithLayer(0, 0) {
+                                                alpha = ((progress - 0.20f) / 0.80f).coerceIn(0f, 1f)
+                                                translationX = (1f - progress) * (-6.dp.toPx())
+                                            }
+                                        }
+                                    }
+                                }
+                                .clipToBounds()
+                        ) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Spacer(Modifier.width(6.dp))
+                                Text(
+                                    text = tab.label,
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = contentTint,
+                                    maxLines = 1,
+                                    softWrap = false
+                                )
+                            }
                         }
                     }
                 }

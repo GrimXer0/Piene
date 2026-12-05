@@ -43,6 +43,7 @@ import com.piene.app.model.PieMotionStyle
 import com.piene.app.model.PieSliceItem
 import com.piene.app.model.PieSoundMode
 import com.piene.app.model.PieThemeId
+import com.piene.app.model.ThemeCustomization
 import com.piene.app.model.SliceKind
 import com.piene.app.model.SliderKind
 import java.text.SimpleDateFormat
@@ -617,7 +618,10 @@ class PieOverlayView(
 
     private fun computeNodeFanLayout(count: Int, centerRelInput: Float): Triple<Float, Float, Float> {
         val safeCount = count.coerceAtLeast(1)
-        val gapDeg = if (safeCount >= 6) 1.6f else 1.8f
+        val isSolid = config.look.activeTheme == PieThemeId.SOLID
+        val gapDeg = if (isSolid) 0f else {
+            PieMenuGeometry.computeSliceGapDeg(false, config.look.currentCustomization().sliceGapDp).coerceAtMost(4.5f)
+        }
         val maxTotalSpan = if (safeCount <= 3) 64f else if (safeCount <= 5) 98f else 132f
         val perTile = (18.2f).coerceAtMost((maxTotalSpan / safeCount) - gapDeg).coerceAtLeast(13.5f)
         val totalSpan = safeCount * perTile + (safeCount - 1) * gapDeg
@@ -654,16 +658,18 @@ class PieOverlayView(
     private fun computeOuterRadiusPx(): Float = config.look.pieSizeDp * density
 
     private fun computeInnerRadiusPx(outerR: Float): Float {
-        val holeFrac = (config.look.currentCustomization().holePercent / 100f).coerceIn(0.32f, 0.52f)
+        val holeFrac = (config.look.currentCustomization().holePercent / 100f).coerceIn(0.28f, 0.56f)
         return outerR * holeFrac
     }
 
-    private fun computeTotalSpanDeg(): Float = 175f
+    private fun computeTotalSpanDeg(): Float =
+        PieMenuGeometry.computeTotalSpanDeg(config.slices.size, config.look.fillTheEdge)
 
     private fun computeSliceCenterRel(sliceIndex: Int): Float {
         val count = config.slices.size.coerceAtLeast(1)
         val totalSpan = computeTotalSpanDeg()
-        val gapDeg = (config.look.currentCustomization().sliceGapDp * 0.42f).coerceIn(0.6f, 6f)
+        val isSolid = config.look.activeTheme == PieThemeId.SOLID
+        val gapDeg = PieMenuGeometry.computeSliceGapDeg(isSolid, config.look.currentCustomization().sliceGapDp)
         val sliceSweep = ((totalSpan / count) - gapDeg).coerceAtLeast(10f)
         val startRel = -totalSpan / 2f
         val relStart = startRel + sliceIndex * (sliceSweep + gapDeg) + gapDeg / 2f
@@ -672,7 +678,10 @@ class PieOverlayView(
 
     private fun computeFanLayout(ring: CustomRing): Triple<Float, Float, Float> {
         val count = ring.items.size.coerceAtLeast(1)
-        val gapDeg = if (count >= 6) 1.6f else 1.8f
+        val isSolid = config.look.activeTheme == PieThemeId.SOLID
+        val gapDeg = if (isSolid) 0f else {
+            PieMenuGeometry.computeSliceGapDeg(false, config.look.currentCustomization().sliceGapDp).coerceAtMost(4.5f)
+        }
         val maxTotalSpan = if (count <= 3) 64f else if (count <= 5) 98f else 132f
         val perTile = (18.2f).coerceAtMost((maxTotalSpan / count) - gapDeg).coerceAtLeast(13.5f)
         val totalSpan = count * perTile + (count - 1) * gapDeg
@@ -821,9 +830,6 @@ class PieOverlayView(
             if (dist < sliderExitInner) {
                 activeSlider = null
                 // Fall through so inner ring / main pie immediately highlights under the finger
-            } else if (!config.settings.flickToSelect && dist > sliderRingOuter + 10f * density) {
-                activeSlider = null
-                return
             } else {
                 updateSliderFromAngle(lockedSlider, relAngleDeg)
                 return
@@ -871,23 +877,21 @@ class PieOverlayView(
         }
         hoveredOuterRingIndex = -1
 
-        // 4. Outer curved sliders (supports 2-band or 3-band layout + Tap-to-set vs relative drag!)
-        val sliderMaxDist = if (config.settings.flickToSelect) Float.MAX_VALUE else sliderRingOuter
+        // 4. Outer curved sliders (supports 1-band full-circle, 2-band, or 3-band layout + Tap-to-set vs relative drag!)
+        val sliderMaxDist = if (config.settings.flickToSelect) Float.MAX_VALUE else sliderRingOuter + 12f * density
         if (hasAnySlider() && dist in sliderRingInner..sliderMaxDist) {
-            val hasMiddle = config.middleSlider != SliderKind.OFF
-            val pickedSlot: SliderSlot? = if (hasMiddle) {
-                when {
-                    relAngleDeg < -28f && config.topSlider != SliderKind.OFF -> SliderSlot.TOP
-                    relAngleDeg in -28f..28f -> SliderSlot.MIDDLE
-                    relAngleDeg > 28f && config.bottomSlider != SliderKind.OFF -> SliderSlot.BOTTOM
-                    else -> null
-                }
-            } else {
-                when {
-                    relAngleDeg < -2f && config.topSlider != SliderKind.OFF -> SliderSlot.TOP
-                    relAngleDeg > 2f && config.bottomSlider != SliderKind.OFF -> SliderSlot.BOTTOM
-                    else -> null
-                }
+            val layouts = PieMenuGeometry.computeSliderBandLayouts(
+                top = config.topSlider,
+                middle = config.middleSlider,
+                bottom = config.bottomSlider,
+                fillLeftToRight = false
+            )
+            val pickedBand = PieMenuGeometry.pickSliderBand(layouts, relAngleDeg)
+            val pickedSlot: SliderSlot? = when (pickedBand?.slot) {
+                PieMenuGeometry.SliderBandSlot.TOP -> SliderSlot.TOP
+                PieMenuGeometry.SliderBandSlot.MIDDLE -> SliderSlot.MIDDLE
+                PieMenuGeometry.SliderBandSlot.BOTTOM -> SliderSlot.BOTTOM
+                null -> null
             }
             if (pickedSlot != null) {
                 activeSlider = pickedSlot
@@ -933,25 +937,27 @@ class PieOverlayView(
     }
 
     private fun updateSliderFromAngle(slot: SliderSlot, relAngleDeg: Float) {
-        val hasMiddle = config.middleSlider != SliderKind.OFF
-        val (startRel, endRel) = when (slot) {
-            SliderSlot.TOP -> if (hasMiddle) (-29.5f to -87.5f) else (-1.8f to -87.5f)
-            SliderSlot.MIDDLE -> (26f to -26f)
-            SliderSlot.BOTTOM -> if (hasMiddle) (87.5f to 29.5f) else (87.5f to 1.8f)
+        val targetBandSlot = when (slot) {
+            SliderSlot.TOP -> PieMenuGeometry.SliderBandSlot.TOP
+            SliderSlot.MIDDLE -> PieMenuGeometry.SliderBandSlot.MIDDLE
+            SliderSlot.BOTTOM -> PieMenuGeometry.SliderBandSlot.BOTTOM
         }
-        val span = endRel - startRel // negative = upward
+        val band = PieMenuGeometry.computeSliderBandLayouts(
+            top = config.topSlider,
+            middle = config.middleSlider,
+            bottom = config.bottomSlider,
+            fillLeftToRight = false
+        ).firstOrNull { it.slot == targetBandSlot } ?: return
+
+        val span = band.endRel - band.startRel // negative = upward
         val fraction = if (config.sliderTapToSet) {
-            ((relAngleDeg - startRel) / span).coerceIn(0f, 1f)
+            ((relAngleDeg - band.startRel) / span).coerceIn(0f, 1f)
         } else {
             val delta = (relAngleDeg - sliderDragStartAngle) / span
             (sliderDragStartValue + delta).coerceIn(0f, 1f)
         }
 
-        val kind = when (slot) {
-            SliderSlot.TOP -> config.topSlider
-            SliderSlot.MIDDLE -> config.middleSlider
-            SliderSlot.BOTTOM -> config.bottomSlider
-        }
+        val kind = band.kind
         when (slot) {
             SliderSlot.TOP -> topSliderValue = fraction
             SliderSlot.MIDDLE -> middleSliderValue = fraction
@@ -997,8 +1003,21 @@ class PieOverlayView(
 
         val theme = config.look.activeTheme
         val isSolidMerged = theme == PieThemeId.SOLID
-        val sliceIdleColor = resolveSliceIdleColor(theme, cust.colorStyle, mainAlphaMul)
-        val sliceActiveColor = resolveSliceActiveColor(cust.colorStyle, baseAlphaMul)
+        val resolvedColors = PieMenuGeometry.resolvePieColors(
+            style = cust.colorStyle,
+            accentColor = accentColor,
+            onAccentColor = onAccentColor,
+            surfaceColor = surfaceColor,
+            onSurfaceColor = onSurfaceColor,
+            idleAlphaMul = mainAlphaMul,
+            activeAlphaMul = baseAlphaMul
+        )
+        val sliceIdleColor = resolvedColors.idle
+        val sliceActiveColor = resolvedColors.active
+        PieMenuGeometry.applyShadow(slicePaint, cust.shadowPercent, cust.shadowSoftnessPercent, density, baseAlphaMul)
+        PieMenuGeometry.applyShadow(hubPaint, cust.shadowPercent, cust.shadowSoftnessPercent, density, mainAlphaMul)
+        PieMenuGeometry.applyShadow(sliderFillPaint, cust.shadowPercent, cust.shadowSoftnessPercent, density, mainAlphaMul)
+        PieMenuGeometry.applyShadow(sliderTrackPaint, cust.shadowPercent, cust.shadowSoftnessPercent, density, mainAlphaMul)
 
         val fanP = (p / 0.78f).coerceIn(0f, 1f)
         val sliderP = ((p - 0.62f) / 0.38f).coerceIn(0f, 1f)
@@ -1101,7 +1120,9 @@ class PieOverlayView(
                         if (i != subActiveIdx) {
                             val side = if (i < subActiveIdx) -1f else 1f
                             val dist = abs(i - subActiveIdx)
-                            subNudgeVel[i] += side * 18f
+                            if (!isSolidMerged) {
+                                subNudgeVel[i] += side * 18f
+                            }
                             subSelectVel[i] -= 2.4f / (1f + 0.25f * (dist - 1))
                         }
                     }
@@ -1110,7 +1131,7 @@ class PieOverlayView(
             }
             for (i in 0 until subCount) {
                 val targetSel = if (i == subActiveIdx) 1f else 0f
-                val targetNudge = if (subActiveIdx >= 0 && i != subActiveIdx) {
+                val targetNudge = if (!isSolidMerged && subActiveIdx >= 0 && i != subActiveIdx) {
                     if (i < subActiveIdx) -2.7f else 2.7f
                 } else 0f
 
@@ -1154,7 +1175,9 @@ class PieOverlayView(
                         if (i != l2ActiveIdx) {
                             val side = if (i < l2ActiveIdx) -1f else 1f
                             val dist = abs(i - l2ActiveIdx)
-                            l2NudgeVel[i] += side * 18f
+                            if (!isSolidMerged) {
+                                l2NudgeVel[i] += side * 18f
+                            }
                             l2SelectVel[i] -= 2.4f / (1f + 0.25f * (dist - 1))
                         }
                     }
@@ -1163,7 +1186,7 @@ class PieOverlayView(
             }
             for (i in 0 until l2Count) {
                 val targetSel = if (i == l2ActiveIdx) 1f else 0f
-                val targetNudge = if (l2ActiveIdx >= 0 && i != l2ActiveIdx) {
+                val targetNudge = if (!isSolidMerged && l2ActiveIdx >= 0 && i != l2ActiveIdx) {
                     if (i < l2ActiveIdx) -2.7f else 2.7f
                 } else 0f
 
@@ -1198,9 +1221,16 @@ class PieOverlayView(
         val activeOuterRing = resolveActiveOuterRing()
         if (activeOuterRing != null && mainAlphaMul > 0.02f && sliderP > 0.01f) {
             val orAlpha = mainAlphaMul * sliderP
-            val orIdle = resolveSliceIdleColor(theme, cust.colorStyle, orAlpha)
-            val orActive = resolveSliceActiveColor(cust.colorStyle, orAlpha)
-            drawOuterRing(canvas, activeOuterRing, outerR + wheelPulsePx * 1.15f, orIdle, orActive, orAlpha, sliderP)
+            val orColors = PieMenuGeometry.resolvePieColors(
+                style = cust.colorStyle,
+                accentColor = accentColor,
+                onAccentColor = onAccentColor,
+                surfaceColor = surfaceColor,
+                onSurfaceColor = onSurfaceColor,
+                idleAlphaMul = orAlpha,
+                activeAlphaMul = orAlpha
+            )
+            drawOuterRing(canvas, activeOuterRing, outerR + wheelPulsePx * 1.15f, orColors, orAlpha, sliderP, cust, isSolidMerged)
         }
 
         // 0b. Outer curved sliders drawn BEHIND the fan so they emerge from behind the expanded fan!
@@ -1219,7 +1249,7 @@ class PieOverlayView(
                 else -> 1f
             }
             val totalSpan = computeTotalSpanDeg() * fanFrac
-            val gapDeg = if (isSolidMerged) 0f else (cust.sliceGapDp * 0.42f).coerceIn(0.6f, 6f)
+            val gapDeg = PieMenuGeometry.computeSliceGapDeg(isSolidMerged, cust.sliceGapDp)
             val sliceSweep = ((totalSpan / slices.size) - gapDeg).coerceAtLeast(6f)
             val startRel = -totalSpan / 2f
             val cornerR = cust.cornerRadiusDp * density * (0.4f + 0.6f * fanP)
@@ -1338,12 +1368,7 @@ class PieOverlayView(
                 val rad = Math.toRadians(relToCanvasCenterAngle(relCenter).toDouble())
                 val ix = anchorX + cos(rad).toFloat() * midR
                 val iy = anchorY + sin(rad).toFloat() * midR
-                val iconTint = if (isHighlighted) onAccentColor else Color.argb(
-                    (255 * mainAlphaMul).toInt(),
-                    Color.red(onSurfaceColor),
-                    Color.green(onSurfaceColor),
-                    Color.blue(onSurfaceColor)
-                )
+                val iconTint = if (isHighlighted) resolvedColors.onActive else resolvedColors.onIdle
                 val ringIconKey = if (slice.kind == SliceKind.RING) {
                     config.rings.firstOrNull { it.id == slice.ringId }?.iconKey
                 } else null
@@ -1395,14 +1420,31 @@ class PieOverlayView(
             }
         }
 
-        // 2. Center Hub (fades away cleanly when focused sub-ring opens; shows album art for Now Playing if enabled!)
-        if (mainAlphaMul > 0.02f) {
-            drawCenterHub(canvas, (innerR - 6.5f * density + wheelPulsePx * 0.7f) * (0.4f + 0.6f * fanP), sliceIdleColor, mainAlphaMul * fanP)
-        }
-        if (focusedModule == ModuleType.NOW_PLAYING &&
+        // Resolve active tooltip text once so Center Hub (when Show label in center is on) & Tooltip Pill stay in sync
+        val tooltip = resolveTooltipText()
+        val npCenterCoverActive = focusedModule == ModuleType.NOW_PLAYING &&
             config.nowPlaying.coverMode == NowPlayingCoverMode.IN_CENTER &&
+            focusedNowPlaying?.artwork != null &&
             rp > 0.02f
-        ) {
+        val showLabelInHub = config.look.showLabelInCenter && !npCenterCoverActive && !tooltip.isNullOrBlank()
+
+        // 2. Center Hub (shows Center of the pie by default; swaps to selected label in the same spot when toggle is on!)
+        val hubAlphaMul = if (showLabelInHub) maxOf(mainAlphaMul, rp * baseAlphaMul) else mainAlphaMul
+        if (hubAlphaMul > 0.02f) {
+            val hubBg = if (showLabelInHub && rp > 0.02f) {
+                resolveSliceIdleColor(theme, cust.colorStyle, hubAlphaMul)
+            } else {
+                sliceIdleColor
+            }
+            drawCenterHub(
+                canvas = canvas,
+                hubR = (innerR - 6.5f * density + wheelPulsePx * 0.7f) * (0.4f + 0.6f * fanP),
+                bgColor = hubBg,
+                alphaMul = hubAlphaMul * fanP,
+                centerLabel = if (showLabelInHub) tooltip else null
+            )
+        }
+        if (npCenterCoverActive) {
             val art = focusedNowPlaying?.artwork
             val hubR = (innerR - 6.5f * density).coerceAtLeast(36f * density)
             if (art != null) {
@@ -1420,31 +1462,51 @@ class PieOverlayView(
         // 4a. Focused Sub-Ring App Fan (curves around the enlarged peach parent wedge, selected tile pops on top!)
         val ring = focusedRing
         if (ring != null && ring.items.isNotEmpty() && rp > 0.01f) {
-            val fanIdle = resolveSliceIdleColor(theme, cust.colorStyle, rp)
-            val fanActive = resolveSliceActiveColor(cust.colorStyle, rp)
-            drawFocusedSubRing(canvas, ring, outerR, fanIdle, fanActive, rp)
+            val fanColors = PieMenuGeometry.resolvePieColors(
+                style = cust.colorStyle,
+                accentColor = accentColor,
+                onAccentColor = onAccentColor,
+                surfaceColor = surfaceColor,
+                onSurfaceColor = onSurfaceColor,
+                idleAlphaMul = rp,
+                activeAlphaMul = rp
+            )
+            drawFocusedSubRing(canvas, ring, outerR, fanColors, rp, cust, isSolidMerged)
         }
 
         // 4b. Focused Radial Module Ring (Now Playing controls + wavy seek bar, Calendar events + Level-2 Directions, Recent Apps, Current App)
         val mod = focusedModule
         if (mod != null && rp > 0.01f) {
-            val fanIdle = resolveSliceIdleColor(theme, cust.colorStyle, rp)
-            val fanActive = resolveSliceActiveColor(cust.colorStyle, rp)
-            drawFocusedModuleRing(canvas, focusedModuleNodes, outerR, fanIdle, fanActive, rp)
+            val fanColors = PieMenuGeometry.resolvePieColors(
+                style = cust.colorStyle,
+                accentColor = accentColor,
+                onAccentColor = onAccentColor,
+                surfaceColor = surfaceColor,
+                onSurfaceColor = onSurfaceColor,
+                idleAlphaMul = rp,
+                activeAlphaMul = rp
+            )
+            drawFocusedModuleRing(canvas, focusedModuleNodes, outerR, fanColors, rp, cust, isSolidMerged)
 
             if (mod == ModuleType.NOW_PLAYING && config.nowPlaying.seekStyle != NowPlayingSeekStyle.OFF) {
-                drawNowPlayingSeekBar(canvas, outerR, fanIdle, fanActive, rp)
+                drawNowPlayingSeekBar(canvas, outerR, fanColors, rp, cust)
             }
             if (focusedLevel2Nodes.isNotEmpty() && level2OpenProgress > 0.01f) {
-                val l2Idle = resolveSliceIdleColor(theme, cust.colorStyle, level2OpenProgress)
-                val l2Active = resolveSliceActiveColor(cust.colorStyle, level2OpenProgress)
-                drawFocusedLevel2Ring(canvas, focusedLevel2Nodes, outerR, l2Idle, l2Active, level2OpenProgress)
+                val l2Colors = PieMenuGeometry.resolvePieColors(
+                    style = cust.colorStyle,
+                    accentColor = accentColor,
+                    onAccentColor = onAccentColor,
+                    surfaceColor = surfaceColor,
+                    onSurfaceColor = onSurfaceColor,
+                    idleAlphaMul = level2OpenProgress,
+                    activeAlphaMul = level2OpenProgress
+                )
+                drawFocusedLevel2Ring(canvas, focusedLevel2Nodes, outerR, l2Colors, level2OpenProgress, cust, isSolidMerged)
             }
         }
 
-        // 5. Floating White Tooltip Pill
-        val tooltip = resolveTooltipText()
-        if (!tooltip.isNullOrBlank()) {
+        // 5. Floating White Tooltip Pill (hidden when label is displayed inside the center hub)
+        if (!tooltip.isNullOrBlank() && !showLabelInHub) {
             drawTooltipPill(canvas, tooltip, outerR, baseAlphaMul)
         }
     }
@@ -1453,9 +1515,10 @@ class PieOverlayView(
         canvas: Canvas,
         nodes: List<ModuleDataProvider.RadialModuleNode>,
         mainOuterR: Float,
-        idleColor: Int,
-        activeColor: Int,
-        rp: Float
+        colors: PieMenuGeometry.PieResolvedColors,
+        rp: Float,
+        cust: ThemeCustomization,
+        isSolidMerged: Boolean
     ) {
         if (nodes.isEmpty()) return
         val baseInnerR = mainOuterR + 23f * density
@@ -1464,7 +1527,30 @@ class PieOverlayView(
         val animOuterR = animInnerR + tileDepth * (0.75f + 0.25f * rp)
 
         val (startRel, perTile, gapDeg) = computeNodeFanLayout(nodes.size, focusedSliceCenterRel)
-        val cornerR = 16f * density
+        val cornerR = (cust.cornerRadiusDp.coerceAtMost(24) * density).coerceAtLeast(4f * density)
+        val edgeCornerR = cornerR * 1.45f
+        val totalFanSpan = nodes.size * perTile + (nodes.size - 1) * gapDeg
+
+        PieMenuGeometry.applyShadow(slicePaint, cust.shadowPercent, cust.shadowSoftnessPercent, density, rp)
+
+        if (isSolidMerged) {
+            val solidPath = buildRoundedAnnularSector(
+                cx = anchorX,
+                cy = anchorY,
+                innerR = animInnerR,
+                outerR = animOuterR,
+                startAngleDeg = relToCanvasAngle(startRel, totalFanSpan),
+                sweepAngleDeg = totalFanSpan,
+                cornerRadius = (cornerR * 1.45f).coerceAtLeast(8f * density)
+            )
+            slicePaint.color = colors.idle
+            canvas.drawPath(solidPath, slicePaint)
+            if (cust.bevelEnabled) {
+                borderPaint.color = Color.argb((65 * rp).toInt().coerceIn(0, 255), 255, 255, 255)
+                borderPaint.strokeWidth = 1.15f * density
+                canvas.drawPath(solidPath, borderPaint)
+            }
+        }
 
         val activeIdx = if (focusedLevel2Nodes.isNotEmpty()) focusedLevel2ParentIndex else hoveredModuleIndex
         val drawOrder = nodes.indices.sortedBy { if (it == activeIdx) 1 else 0 }
@@ -1472,7 +1558,7 @@ class PieOverlayView(
             val node = nodes[idx]
             val isHovered = idx == activeIdx
             val selSpring = if (idx < subSelectPos.size) subSelectPos[idx] else if (isHovered) 1f else 0f
-            val nudgeSpring = if (idx < subNudgePos.size) subNudgePos[idx] else 0f
+            val nudgeSpring = if (!isSolidMerged && idx < subNudgePos.size) subNudgePos[idx] else 0f
             val baseRelStart = startRel + idx * (perTile + gapDeg)
             val relCenter = baseRelStart + perTile / 2f + nudgeSpring
 
@@ -1481,29 +1567,42 @@ class PieOverlayView(
             val relStart = relCenter - sweep / 2f
             val canvasStart = relToCanvasAngle(relStart, sweep)
 
-            val neighborRecoil = if (!isHovered) (abs(nudgeSpring) / 2.7f).coerceIn(0f, 1.4f) * 1.8f * density else 0f
+            val neighborRecoil = if (!isSolidMerged && !isHovered) {
+                (abs(nudgeSpring) / 2.7f).coerceIn(0f, 1.4f) * 1.8f * density
+            } else 0f
             val effInner = animInnerR - 2.0f * density * selSpring
             val effOuter = animOuterR + 10.5f * density * selSpring - neighborRecoil
 
-            val path = buildRoundedAnnularSector(
-                cx = anchorX,
-                cy = anchorY,
-                innerR = effInner,
-                outerR = effOuter,
-                startAngleDeg = canvasStart,
-                sweepAngleDeg = sweep,
-                cornerRadius = cornerR
-            )
+            if (!isSolidMerged || isHovered) {
+                val isEdgeAtStart = (isRightEdge && idx == nodes.lastIndex) || (!isRightEdge && idx == 0)
+                val isEdgeAtEnd = (isRightEdge && idx == 0) || (!isRightEdge && idx == nodes.lastIndex)
+                val path = buildRoundedAnnularSector(
+                    cx = anchorX,
+                    cy = anchorY,
+                    innerR = effInner,
+                    outerR = effOuter,
+                    startAngleDeg = canvasStart,
+                    sweepAngleDeg = sweep,
+                    cornerRadius = cornerR,
+                    startEdgeCornerRadius = if (isEdgeAtStart) edgeCornerR else cornerR,
+                    endEdgeCornerRadius = if (isEdgeAtEnd) edgeCornerR else cornerR
+                )
 
-            slicePaint.color = if (isHovered) activeColor else idleColor
-            canvas.drawPath(path, slicePaint)
+                slicePaint.color = if (isHovered) colors.active else colors.idle
+                canvas.drawPath(path, slicePaint)
+                if (cust.bevelEnabled) {
+                    borderPaint.color = Color.argb((65 * rp).toInt().coerceIn(0, 255), 255, 255, 255)
+                    borderPaint.strokeWidth = 1.15f * density
+                    canvas.drawPath(path, borderPaint)
+                }
+            }
 
             val midR = centroidRadius(effInner, effOuter, sweep)
             val rad = Math.toRadians(relToCanvasCenterAngle(relCenter).toDouble())
             val ix = anchorX + cos(rad).toFloat() * midR
             val iy = anchorY + sin(rad).toFloat() * midR
-            val tint = if (isHovered) onAccentColor else onSurfaceColor
-            val iconSize = (26f + 6f * selSpring.coerceAtLeast(-0.1f)) * density
+            val tint = if (isHovered) colors.onActive else colors.onIdle
+            val iconSize = cust.iconSizeDp * density * (0.94f + 0.16f * selSpring.coerceAtLeast(-0.1f))
             PieCanvasIcons.drawRadialModuleIcon(context, canvas, node, ix, iy, iconSize, tint)
 
             // Draw crisp centered radial outward chevron on tiles that expand into a Level-2 ring (e.g. Calendar event with Directions!)
@@ -1535,9 +1634,10 @@ class PieOverlayView(
         canvas: Canvas,
         nodes: List<ModuleDataProvider.RadialModuleNode>,
         mainOuterR: Float,
-        idleColor: Int,
-        activeColor: Int,
-        l2p: Float
+        colors: PieMenuGeometry.PieResolvedColors,
+        l2p: Float,
+        cust: ThemeCustomization,
+        isSolidMerged: Boolean
     ) {
         if (nodes.isEmpty()) return
         val baseInnerR = mainOuterR + 97f * density
@@ -1546,14 +1646,37 @@ class PieOverlayView(
         val animOuterR = animInnerR + tileDepth * (0.75f + 0.25f * l2p)
 
         val (startRel, perTile, gapDeg) = computeNodeFanLayout(nodes.size, focusedLevel2ParentCenterRel)
-        val cornerR = 15f * density
+        val cornerR = (cust.cornerRadiusDp.coerceAtMost(24) * density).coerceAtLeast(4f * density)
+        val edgeCornerR = cornerR * 1.45f
+        val totalFanSpan = nodes.size * perTile + (nodes.size - 1) * gapDeg
+
+        PieMenuGeometry.applyShadow(slicePaint, cust.shadowPercent, cust.shadowSoftnessPercent, density, l2p)
+
+        if (isSolidMerged) {
+            val solidPath = buildRoundedAnnularSector(
+                cx = anchorX,
+                cy = anchorY,
+                innerR = animInnerR,
+                outerR = animOuterR,
+                startAngleDeg = relToCanvasAngle(startRel, totalFanSpan),
+                sweepAngleDeg = totalFanSpan,
+                cornerRadius = (cornerR * 1.45f).coerceAtLeast(8f * density)
+            )
+            slicePaint.color = colors.idle
+            canvas.drawPath(solidPath, slicePaint)
+            if (cust.bevelEnabled) {
+                borderPaint.color = Color.argb((65 * l2p).toInt().coerceIn(0, 255), 255, 255, 255)
+                borderPaint.strokeWidth = 1.15f * density
+                canvas.drawPath(solidPath, borderPaint)
+            }
+        }
 
         val drawOrder = nodes.indices.sortedBy { if (it == hoveredLevel2Index) 1 else 0 }
         drawOrder.forEach { idx ->
             val node = nodes[idx]
             val isHovered = idx == hoveredLevel2Index
             val selSpring = if (idx < l2SelectPos.size) l2SelectPos[idx] else if (isHovered) 1f else 0f
-            val nudgeSpring = if (idx < l2NudgePos.size) l2NudgePos[idx] else 0f
+            val nudgeSpring = if (!isSolidMerged && idx < l2NudgePos.size) l2NudgePos[idx] else 0f
             val baseRelStart = startRel + idx * (perTile + gapDeg)
             val relCenter = baseRelStart + perTile / 2f + nudgeSpring
 
@@ -1562,29 +1685,42 @@ class PieOverlayView(
             val relStart = relCenter - sweep / 2f
             val canvasStart = relToCanvasAngle(relStart, sweep)
 
-            val neighborRecoil = if (!isHovered) (abs(nudgeSpring) / 2.7f).coerceIn(0f, 1.4f) * 1.6f * density else 0f
+            val neighborRecoil = if (!isSolidMerged && !isHovered) {
+                (abs(nudgeSpring) / 2.7f).coerceIn(0f, 1.4f) * 1.6f * density
+            } else 0f
             val effInner = animInnerR - 2.0f * density * selSpring
             val effOuter = animOuterR + 9.5f * density * selSpring - neighborRecoil
 
-            val path = buildRoundedAnnularSector(
-                cx = anchorX,
-                cy = anchorY,
-                innerR = effInner,
-                outerR = effOuter,
-                startAngleDeg = canvasStart,
-                sweepAngleDeg = sweep,
-                cornerRadius = cornerR
-            )
+            if (!isSolidMerged || isHovered) {
+                val isEdgeAtStart = (isRightEdge && idx == nodes.lastIndex) || (!isRightEdge && idx == 0)
+                val isEdgeAtEnd = (isRightEdge && idx == 0) || (!isRightEdge && idx == nodes.lastIndex)
+                val path = buildRoundedAnnularSector(
+                    cx = anchorX,
+                    cy = anchorY,
+                    innerR = effInner,
+                    outerR = effOuter,
+                    startAngleDeg = canvasStart,
+                    sweepAngleDeg = sweep,
+                    cornerRadius = cornerR,
+                    startEdgeCornerRadius = if (isEdgeAtStart) edgeCornerR else cornerR,
+                    endEdgeCornerRadius = if (isEdgeAtEnd) edgeCornerR else cornerR
+                )
 
-            slicePaint.color = if (isHovered) activeColor else idleColor
-            canvas.drawPath(path, slicePaint)
+                slicePaint.color = if (isHovered) colors.active else colors.idle
+                canvas.drawPath(path, slicePaint)
+                if (cust.bevelEnabled) {
+                    borderPaint.color = Color.argb((65 * l2p).toInt().coerceIn(0, 255), 255, 255, 255)
+                    borderPaint.strokeWidth = 1.15f * density
+                    canvas.drawPath(path, borderPaint)
+                }
+            }
 
             val midR = centroidRadius(effInner, effOuter, sweep)
             val rad = Math.toRadians(relToCanvasCenterAngle(relCenter).toDouble())
             val ix = anchorX + cos(rad).toFloat() * midR
             val iy = anchorY + sin(rad).toFloat() * midR
-            val tint = if (isHovered) onAccentColor else onSurfaceColor
-            val iconSize = (24f + 6f * selSpring.coerceAtLeast(-0.1f)) * density
+            val tint = if (isHovered) colors.onActive else colors.onIdle
+            val iconSize = cust.iconSizeDp * density * (0.88f + 0.16f * selSpring.coerceAtLeast(-0.1f))
             PieCanvasIcons.drawRadialModuleIcon(context, canvas, node, ix, iy, iconSize, tint)
         }
     }
@@ -1592,9 +1728,9 @@ class PieOverlayView(
     private fun drawNowPlayingSeekBar(
         canvas: Canvas,
         mainOuterR: Float,
-        idleColor: Int,
-        activeColor: Int,
-        rp: Float
+        colors: PieMenuGeometry.PieResolvedColors,
+        rp: Float,
+        cust: ThemeCustomization
     ) {
         val seekInnerR = mainOuterR + 95f * density - (1f - rp) * 12f * density
         val seekOuterR = seekInnerR + 36f * density
@@ -1605,6 +1741,7 @@ class PieOverlayView(
         val sweep = halfSpan * 2f
         val canvasStart = relToCanvasAngle(startRel, sweep)
 
+        PieMenuGeometry.applyShadow(sliderTrackPaint, cust.shadowPercent, cust.shadowSoftnessPercent, density, rp)
         // Pill-capped outer seek track
         val trackPath = buildSliderSegmentPath(
             cx = anchorX,
@@ -1616,8 +1753,13 @@ class PieOverlayView(
             pillAtFrom = true,
             pillAtTo = true
         )
-        sliderTrackPaint.color = idleColor
+        sliderTrackPaint.color = colors.idle
         canvas.drawPath(trackPath, sliderTrackPaint)
+        if (cust.bevelEnabled) {
+            borderPaint.color = Color.argb((65 * rp).toInt().coerceIn(0, 255), 255, 255, 255)
+            borderPaint.strokeWidth = 1.15f * density
+            canvas.drawPath(trackPath, borderPaint)
+        }
 
         val snap = focusedNowPlaying
         val isPlaying = snap?.isPlaying == true
@@ -1633,7 +1775,7 @@ class PieOverlayView(
 
         // Unfilled subtle rail
         val railPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = onSurfaceColor
+            color = colors.onIdle
             alpha = (75 * rp).toInt().coerceIn(0, 255)
             style = Paint.Style.STROKE
             strokeWidth = 3.2f * density
@@ -1653,7 +1795,7 @@ class PieOverlayView(
 
         // Filled progress arc (Animated wavy sine wave or Straight, matching Sensu's Now Playing!)
         val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = activeColor
+            color = colors.active
             style = Paint.Style.STROKE
             strokeWidth = 3.8f * density
             strokeCap = Paint.Cap.ROUND
@@ -1682,7 +1824,7 @@ class PieOverlayView(
         // Crisp radial thumb tick at current seek position
         val curRad = Math.toRadians(relToCanvasCenterAngle(curRel).toDouble())
         val tickHalf = (if (isSeekingNowPlaying) 13f else 10f) * density
-        thumbPaint.color = activeColor
+        thumbPaint.color = colors.active
         thumbPaint.strokeWidth = 3.6f * density
         canvas.drawLine(
             anchorX + cos(curRad).toFloat() * (midR - tickHalf),
@@ -1701,7 +1843,7 @@ class PieOverlayView(
             }
             val posTxt = ModuleDataProvider.formatDurationMs(posMs)
             val durTxt = ModuleDataProvider.formatDurationMs(snap.durationMs)
-            textPaint.color = onSurfaceColor
+            textPaint.color = colors.onIdle
             textPaint.alpha = (210 * rp).toInt().coerceIn(0, 255)
             textPaint.typeface = Typeface.create(Typeface.DEFAULT, Typeface.NORMAL)
             textPaint.textSize = 10f * density
@@ -1732,9 +1874,10 @@ class PieOverlayView(
         canvas: Canvas,
         ring: CustomRing,
         mainOuterR: Float,
-        idleColor: Int,
-        activeColor: Int,
-        rp: Float
+        colors: PieMenuGeometry.PieResolvedColors,
+        rp: Float,
+        cust: ThemeCustomization,
+        isSolidMerged: Boolean
     ) {
         val baseInnerR = mainOuterR + 23f * density
         val tileDepth = 60f * density
@@ -1742,7 +1885,30 @@ class PieOverlayView(
         val animOuterR = animInnerR + tileDepth * (0.75f + 0.25f * rp)
 
         val (startRel, perTile, gapDeg) = computeFanLayout(ring)
-        val cornerR = 16f * density
+        val cornerR = (cust.cornerRadiusDp.coerceAtMost(24) * density).coerceAtLeast(4f * density)
+        val edgeCornerR = cornerR * 1.45f
+        val totalFanSpan = ring.items.size * perTile + (ring.items.size - 1) * gapDeg
+
+        PieMenuGeometry.applyShadow(slicePaint, cust.shadowPercent, cust.shadowSoftnessPercent, density, rp)
+
+        if (isSolidMerged) {
+            val solidPath = buildRoundedAnnularSector(
+                cx = anchorX,
+                cy = anchorY,
+                innerR = animInnerR,
+                outerR = animOuterR,
+                startAngleDeg = relToCanvasAngle(startRel, totalFanSpan),
+                sweepAngleDeg = totalFanSpan,
+                cornerRadius = (cornerR * 1.45f).coerceAtLeast(8f * density)
+            )
+            slicePaint.color = colors.idle
+            canvas.drawPath(solidPath, slicePaint)
+            if (cust.bevelEnabled) {
+                borderPaint.color = Color.argb((65 * rp).toInt().coerceIn(0, 255), 255, 255, 255)
+                borderPaint.strokeWidth = 1.15f * density
+                canvas.drawPath(solidPath, borderPaint)
+            }
+        }
 
         // Draw non-hovered tiles first, then hovered tile EXPANDED on top (matching Sensu!)
         val drawOrder = ring.items.indices.sortedBy { if (it == hoveredRingIndex) 1 else 0 }
@@ -1750,7 +1916,7 @@ class PieOverlayView(
             val item = ring.items[idx]
             val isHovered = idx == hoveredRingIndex
             val selSpring = if (idx < subSelectPos.size) subSelectPos[idx] else if (isHovered) 1f else 0f
-            val nudgeSpring = if (idx < subNudgePos.size) subNudgePos[idx] else 0f
+            val nudgeSpring = if (!isSolidMerged && idx < subNudgePos.size) subNudgePos[idx] else 0f
             val baseRelStart = startRel + idx * (perTile + gapDeg)
             val relCenter = baseRelStart + perTile / 2f + nudgeSpring
 
@@ -1759,29 +1925,42 @@ class PieOverlayView(
             val relStart = relCenter - sweep / 2f
             val canvasStart = relToCanvasAngle(relStart, sweep)
 
-            val neighborRecoil = if (!isHovered) (abs(nudgeSpring) / 2.7f).coerceIn(0f, 1.4f) * 1.8f * density else 0f
+            val neighborRecoil = if (!isSolidMerged && !isHovered) {
+                (abs(nudgeSpring) / 2.7f).coerceIn(0f, 1.4f) * 1.8f * density
+            } else 0f
             val effInner = animInnerR - 2.0f * density * selSpring
             val effOuter = animOuterR + 10.5f * density * selSpring - neighborRecoil
 
-            val path = buildRoundedAnnularSector(
-                cx = anchorX,
-                cy = anchorY,
-                innerR = effInner,
-                outerR = effOuter,
-                startAngleDeg = canvasStart,
-                sweepAngleDeg = sweep,
-                cornerRadius = cornerR
-            )
+            if (!isSolidMerged || isHovered) {
+                val isEdgeAtStart = (isRightEdge && idx == ring.items.lastIndex) || (!isRightEdge && idx == 0)
+                val isEdgeAtEnd = (isRightEdge && idx == 0) || (!isRightEdge && idx == ring.items.lastIndex)
+                val path = buildRoundedAnnularSector(
+                    cx = anchorX,
+                    cy = anchorY,
+                    innerR = effInner,
+                    outerR = effOuter,
+                    startAngleDeg = canvasStart,
+                    sweepAngleDeg = sweep,
+                    cornerRadius = cornerR,
+                    startEdgeCornerRadius = if (isEdgeAtStart) edgeCornerR else cornerR,
+                    endEdgeCornerRadius = if (isEdgeAtEnd) edgeCornerR else cornerR
+                )
 
-            slicePaint.color = if (isHovered) activeColor else idleColor
-            canvas.drawPath(path, slicePaint)
+                slicePaint.color = if (isHovered) colors.active else colors.idle
+                canvas.drawPath(path, slicePaint)
+                if (cust.bevelEnabled) {
+                    borderPaint.color = Color.argb((65 * rp).toInt().coerceIn(0, 255), 255, 255, 255)
+                    borderPaint.strokeWidth = 1.15f * density
+                    canvas.drawPath(path, borderPaint)
+                }
+            }
 
             val midR = centroidRadius(effInner, effOuter, sweep)
             val rad = Math.toRadians(relToCanvasCenterAngle(relCenter).toDouble())
             val ix = anchorX + cos(rad).toFloat() * midR
             val iy = anchorY + sin(rad).toFloat() * midR
-            val tint = if (isHovered) onAccentColor else onSurfaceColor
-            val iconSize = (30f + 6f * selSpring.coerceAtLeast(-0.1f)) * density
+            val tint = if (isHovered) colors.onActive else colors.onIdle
+            val iconSize = cust.iconSizeDp * density * (1.0f + 0.16f * selSpring.coerceAtLeast(-0.1f))
             PieCanvasIcons.drawSliceIcon(context, canvas, item, ix, iy, iconSize, tint)
         }
     }
@@ -1790,10 +1969,11 @@ class PieOverlayView(
         canvas: Canvas,
         ring: CustomRing,
         mainOuterR: Float,
-        idleColor: Int,
-        activeColor: Int,
+        colors: PieMenuGeometry.PieResolvedColors,
         alphaMul: Float,
-        emergeProgress: Float
+        emergeProgress: Float,
+        cust: ThemeCustomization,
+        isSolidMerged: Boolean
     ) {
         val (targetInnerR, targetOuterR) = computeOuterRingRadii(mainOuterR)
         val depth = targetOuterR - targetInnerR
@@ -1802,11 +1982,33 @@ class PieOverlayView(
         val curOuterR = curInnerR + depth * (0.7f + 0.3f * emergeProgress)
 
         val totalSpan = computeTotalSpanDeg()
-        val gapDeg = 1.8f
+        val gapDeg = if (isSolidMerged) 0f else PieMenuGeometry.computeSliceGapDeg(false, cust.sliceGapDp).coerceAtMost(4.5f)
         val perSweep = ((totalSpan / ring.items.size) - gapDeg).coerceAtLeast(8f)
         val startRel = -totalSpan / 2f
-        val cornerR = 13f * density
-        val iconSize = (24f * density) * (0.4f + 0.6f * emergeProgress)
+        val cornerR = (cust.cornerRadiusDp.coerceAtMost(24) * density).coerceAtLeast(4f * density)
+        val edgeCornerR = cornerR * 1.45f
+        val iconSize = (cust.iconSizeDp * 0.86f * density) * (0.4f + 0.6f * emergeProgress)
+
+        PieMenuGeometry.applyShadow(slicePaint, cust.shadowPercent, cust.shadowSoftnessPercent, density, alphaMul)
+
+        if (isSolidMerged) {
+            val solidPath = buildRoundedAnnularSector(
+                cx = anchorX,
+                cy = anchorY,
+                innerR = curInnerR,
+                outerR = curOuterR,
+                startAngleDeg = relToCanvasAngle(startRel, totalSpan),
+                sweepAngleDeg = totalSpan,
+                cornerRadius = (cornerR * 1.45f).coerceAtLeast(8f * density)
+            )
+            slicePaint.color = colors.idle
+            canvas.drawPath(solidPath, slicePaint)
+            if (cust.bevelEnabled) {
+                borderPaint.color = Color.argb((65 * alphaMul).toInt().coerceIn(0, 255), 255, 255, 255)
+                borderPaint.strokeWidth = 1.15f * density
+                canvas.drawPath(solidPath, borderPaint)
+            }
+        }
 
         val drawOrder = ring.items.indices.sortedBy { if (it == hoveredOuterRingIndex) 1 else 0 }
         drawOrder.forEach { idx ->
@@ -1820,28 +2022,34 @@ class PieOverlayView(
             val effInner = if (isHovered) curInnerR - 2f * density else curInnerR
             val effOuter = if (isHovered) curOuterR + 6f * density else curOuterR
 
-            val path = buildRoundedAnnularSector(
-                cx = anchorX,
-                cy = anchorY,
-                innerR = effInner,
-                outerR = effOuter,
-                startAngleDeg = relToCanvasAngle(effStart, effSweep),
-                sweepAngleDeg = effSweep,
-                cornerRadius = cornerR
-            )
-            slicePaint.color = if (isHovered) activeColor else idleColor
-            canvas.drawPath(path, slicePaint)
+            if (!isSolidMerged || isHovered) {
+                val isEdgeAtStart = (isRightEdge && idx == ring.items.lastIndex) || (!isRightEdge && idx == 0)
+                val isEdgeAtEnd = (isRightEdge && idx == 0) || (!isRightEdge && idx == ring.items.lastIndex)
+                val path = buildRoundedAnnularSector(
+                    cx = anchorX,
+                    cy = anchorY,
+                    innerR = effInner,
+                    outerR = effOuter,
+                    startAngleDeg = relToCanvasAngle(effStart, effSweep),
+                    sweepAngleDeg = effSweep,
+                    cornerRadius = cornerR,
+                    startEdgeCornerRadius = if (isEdgeAtStart) edgeCornerR else cornerR,
+                    endEdgeCornerRadius = if (isEdgeAtEnd) edgeCornerR else cornerR
+                )
+                slicePaint.color = if (isHovered) colors.active else colors.idle
+                canvas.drawPath(path, slicePaint)
+                if (cust.bevelEnabled) {
+                    borderPaint.color = Color.argb((65 * alphaMul).toInt().coerceIn(0, 255), 255, 255, 255)
+                    borderPaint.strokeWidth = 1.15f * density
+                    canvas.drawPath(path, borderPaint)
+                }
+            }
 
             val midR = (effInner + effOuter) * 0.5f
             val rad = Math.toRadians(relToCanvasCenterAngle(relCenter).toDouble())
             val ix = anchorX + cos(rad).toFloat() * midR
             val iy = anchorY + sin(rad).toFloat() * midR
-            val tint = if (isHovered) onAccentColor else Color.argb(
-                (255 * alphaMul).toInt().coerceIn(0, 255),
-                Color.red(onSurfaceColor),
-                Color.green(onSurfaceColor),
-                Color.blue(onSurfaceColor)
-            )
+            val tint = if (isHovered) colors.onActive else colors.onIdle
             PieCanvasIcons.drawSliceIcon(context, canvas, item, ix, iy, iconSize, tint)
         }
     }
@@ -1879,44 +2087,26 @@ class PieOverlayView(
             Color.blue(onSurfaceColor)
         )
 
-        val hasMiddle = config.middleSlider != SliderKind.OFF
-        if (config.topSlider != SliderKind.OFF) {
+        val layouts = PieMenuGeometry.computeSliderBandLayouts(
+            top = config.topSlider,
+            middle = config.middleSlider,
+            bottom = config.bottomSlider,
+            fillLeftToRight = false
+        )
+        layouts.forEach { band ->
+            val value = when (band.slot) {
+                PieMenuGeometry.SliderBandSlot.TOP -> topSliderValue
+                PieMenuGeometry.SliderBandSlot.MIDDLE -> middleSliderValue
+                PieMenuGeometry.SliderBandSlot.BOTTOM -> bottomSliderValue
+            }
             drawSingleCurvedSlider(
                 canvas = canvas,
                 innerR = sliderInnerR,
                 outerR = sliderOuterR,
-                kind = config.topSlider,
-                fraction = topSliderValue,
-                startRel = if (hasMiddle) -29.5f else -1.8f,
-                endRel = -87.5f,
-                activeIconTint = activeIconTint,
-                idleIconTint = idleIconTint
-            )
-        }
-
-        if (hasMiddle) {
-            drawSingleCurvedSlider(
-                canvas = canvas,
-                innerR = sliderInnerR,
-                outerR = sliderOuterR,
-                kind = config.middleSlider,
-                fraction = middleSliderValue,
-                startRel = 26f,
-                endRel = -26f,
-                activeIconTint = activeIconTint,
-                idleIconTint = idleIconTint
-            )
-        }
-
-        if (config.bottomSlider != SliderKind.OFF) {
-            drawSingleCurvedSlider(
-                canvas = canvas,
-                innerR = sliderInnerR,
-                outerR = sliderOuterR,
-                kind = config.bottomSlider,
-                fraction = bottomSliderValue,
-                startRel = 87.5f,
-                endRel = if (hasMiddle) 29.5f else 1.8f,
+                kind = band.kind,
+                fraction = value,
+                startRel = band.startRel,
+                endRel = band.endRel,
                 activeIconTint = activeIconTint,
                 idleIconTint = idleIconTint
             )
@@ -2154,16 +2344,42 @@ class PieOverlayView(
         return path
     }
 
-    private fun drawCenterHub(canvas: Canvas, hubR: Float, bgColor: Int, alphaMul: Float) {
+    private fun drawCenterHub(
+        canvas: Canvas,
+        hubR: Float,
+        bgColor: Int,
+        alphaMul: Float,
+        centerLabel: String? = null
+    ) {
         val r = hubR.coerceAtLeast(36f * density)
         hubPaint.color = bgColor
         canvas.drawCircle(anchorX, anchorY, r, hubPaint)
 
-        val mode = config.look.centerMode
-        if (mode == PieCenterMode.EMPTY) return
-
         val textOffsetX = if (isRightEdge) -r * 0.48f else r * 0.48f
         val tx = anchorX + textOffsetX
+
+        // When "Show label in center" is enabled and an item is active, show its label in place of the default center info
+        if (!centerLabel.isNullOrBlank()) {
+            PieMenuGeometry.drawCenterHubLabel(
+                canvas = canvas,
+                textPaint = textPaint,
+                label = centerLabel,
+                cy = anchorY,
+                hubR = r,
+                tx = tx,
+                isBottomEdge = false,
+                maxTextWidth = r * 0.84f,
+                color = onSurfaceColor,
+                alphaMul = alphaMul,
+                minTextSizePx = 10.5f * density,
+                maxTextSizePx = 19.5f * density,
+                allowTwoLines = true
+            )
+            return
+        }
+
+        val mode = config.look.centerMode
+        if (mode == PieCenterMode.EMPTY) return
 
         val primaryText: String
         val secondaryText: String
@@ -2211,10 +2427,7 @@ class PieOverlayView(
 
         val cx: Float
         val cy: Float
-        if (config.settings.centerTooltip) {
-            cx = width / 2f
-            cy = height / 2f
-        } else if (hasFocusedOverlay) {
+        if (hasFocusedOverlay) {
             // Position cleanly above the focused sub-ring / module wedge & fan (matching Sensu!)
             val ringCenterRad = Math.toRadians(relToCanvasCenterAngle(focusedSliceCenterRel).toDouble())
             val midFanX = anchorX + cos(ringCenterRad).toFloat() * (outerR * 0.85f)
@@ -2294,31 +2507,27 @@ class PieOverlayView(
         return null
     }
 
-    private fun resolveSliceIdleColor(theme: PieThemeId, style: PieColorStyle, alphaMul: Float): Int {
-        val base = when (style) {
-            PieColorStyle.MONOCHROME -> Color.argb(255, 42, 42, 44)
-            else -> Color.argb(255, Color.red(surfaceColor), Color.green(surfaceColor), Color.blue(surfaceColor))
-        }
-        return Color.argb(
-            (Color.alpha(base) * alphaMul).toInt().coerceIn(0, 255),
-            Color.red(base),
-            Color.green(base),
-            Color.blue(base)
-        )
-    }
+    private fun resolveSliceIdleColor(theme: PieThemeId, style: PieColorStyle, alphaMul: Float): Int =
+        PieMenuGeometry.resolvePieColors(
+            style = style,
+            accentColor = accentColor,
+            onAccentColor = onAccentColor,
+            surfaceColor = surfaceColor,
+            onSurfaceColor = onSurfaceColor,
+            idleAlphaMul = alphaMul,
+            activeAlphaMul = alphaMul
+        ).idle
 
-    private fun resolveSliceActiveColor(style: PieColorStyle, alphaMul: Float): Int {
-        val base = when (style) {
-            PieColorStyle.MONOCHROME -> Color.WHITE
-            else -> accentColor
-        }
-        return Color.argb(
-            (255 * alphaMul).toInt().coerceIn(0, 255),
-            Color.red(base),
-            Color.green(base),
-            Color.blue(base)
-        )
-    }
+    private fun resolveSliceActiveColor(style: PieColorStyle, alphaMul: Float): Int =
+        PieMenuGeometry.resolvePieColors(
+            style = style,
+            accentColor = accentColor,
+            onAccentColor = onAccentColor,
+            surfaceColor = surfaceColor,
+            onSurfaceColor = onSurfaceColor,
+            idleAlphaMul = alphaMul,
+            activeAlphaMul = alphaMul
+        ).active
 
     private fun centroidRadius(innerR: Float, outerR: Float, sweepDeg: Float): Float {
         val denom = (outerR * outerR - innerR * innerR).coerceAtLeast(1f)

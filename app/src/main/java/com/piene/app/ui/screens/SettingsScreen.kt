@@ -364,16 +364,6 @@ fun SettingsScreen(
         }
 
         item {
-            PieneSwitchCardRow(
-                icon = PieneIcons.Info,
-                title = "Show label in center",
-                subtitle = "Display the selected option in the center of the screen instead of above the pie",
-                checked = s.centerTooltip,
-                onCheckedChange = { checked -> onUpdateSettings { it.copy(centerTooltip = checked) } }
-            )
-        }
-
-        item {
             PieneExpressiveSlider(
                 title = "Hold delay",
                 valueLabel = if (s.holdDelayMs == 0) "Instant" else "${s.holdDelayMs} ms",

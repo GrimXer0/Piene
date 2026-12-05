@@ -290,6 +290,7 @@ data class LookConfig(
     val pieSizeDp: Int = 170,
     val fillTheEdge: Boolean = true,
     val centerMode: PieCenterMode = PieCenterMode.CLOCK,
+    val showLabelInCenter: Boolean = false,
     val soundMode: PieSoundMode = PieSoundMode.OFF
 ) {
     fun currentCustomization(): ThemeCustomization = when (activeTheme) {
