@@ -1,0 +1,17 @@
+# Gradle
+.gradle/
+.kotlin/
+build/
+
+# Local config (machine-specific paths, secrets)
+local.properties
+keystore.properties
+keystore/
+
+# IDE / editor
+.idea/
+*.iml
+.DS_Store
+
+# JVM crash logs
+hs_err_pid*.log

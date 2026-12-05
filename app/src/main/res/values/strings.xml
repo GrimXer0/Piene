@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Piene</string>
+    <string name="accessibility_service_label">Piene Controls</string>
+    <string name="accessibility_service_description">Allows Piene to perform navigation actions (Back, Home, Recents, Notifications, Quick Settings, Screenshot, Lock screen) and detect foreground apps for auto-pausing in games or excluded apps.</string>
+</resources>

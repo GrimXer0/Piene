@@ -1,0 +1,761 @@
+package com.piene.app.ui.screens
+
+import android.graphics.Canvas as AndroidCanvas
+import android.graphics.Paint
+import android.graphics.Path as AndroidPath
+import android.graphics.RectF
+import android.graphics.drawable.Drawable
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.Text
+import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.nativeCanvas
+import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.zIndex
+import com.piene.app.engine.AppAndShortcutRepository
+import com.piene.app.model.CustomRing
+import com.piene.app.model.PieneConfig
+import com.piene.app.model.PieSliceItem
+import com.piene.app.model.SliceKind
+import com.piene.app.overlay.PieCanvasIcons
+import com.piene.app.ui.components.AppDrawableIcon
+import com.piene.app.ui.components.PieneIconBadge
+import com.piene.app.ui.components.PieneIcons
+import com.piene.app.ui.components.PieneSectionLabel
+import com.piene.app.ui.components.pieneBounceClickable
+import com.piene.app.ui.components.pieneGroupedItemShape
+import com.piene.app.ui.components.sliceIcon
+import androidx.compose.ui.graphics.vector.ImageVector
+import kotlin.math.cos
+import kotlin.math.sin
+
+private const val MAX_RING_BUTTONS = 8
+
+private fun ringIconByKey(key: String): ImageVector = when (key) {
+    "apps" -> PieneIcons.Apps
+    "bolt" -> PieneIcons.Bolt
+    "compass" -> PieneIcons.Compass
+    "music" -> PieneIcons.MusicNote
+    "layers" -> PieneIcons.Layers
+    "sparkles" -> PieneIcons.Sparkles
+    "settings" -> PieneIcons.Settings
+    else -> PieneIcons.Apps
+}
+
+private val RING_ICON_OPTIONS = listOf(
+    "apps" to "Apps",
+    "bolt" to "Actions",
+    "compass" to "Explore",
+    "music" to "Media",
+    "layers" to "Tools",
+    "sparkles" to "Favorites",
+    "settings" to "System"
+)
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun RingEditorScreen(
+    ring: CustomRing,
+    config: PieneConfig,
+    sheveryReady: Boolean,
+    isNewRing: Boolean = false,
+    onBack: () -> Unit,
+    onSave: (CustomRing) -> Unit,
+    onDelete: () -> Unit,
+    onRequestShevery: () -> Unit
+) {
+    var name by remember(ring.id) { mutableStateOf(ring.name) }
+    var iconKey by remember(ring.id) { mutableStateOf(ring.iconKey) }
+    var items by remember(ring.id) { mutableStateOf(ring.items) }
+    var showIconMenu by remember { mutableStateOf(false) }
+    var showAddButtonSheet by remember { mutableStateOf(false) }
+    var selectedItemIdx by remember { mutableIntStateOf(-1) }
+    var removeCandidate by remember { mutableStateOf<PieSliceItem?>(null) }
+
+    fun persist(newName: String = name, newIcon: String = iconKey, newItems: List<PieSliceItem> = items) {
+        onSave(
+            ring.copy(
+                name = newName.trim().ifBlank { "Ring" },
+                iconKey = newIcon,
+                items = newItems
+            )
+        )
+    }
+
+    val density = LocalDensity.current
+    val haptics = LocalHapticFeedback.current
+    val itemSpacingPx = with(density) { 2.5.dp.toPx() }
+    var draggingItemId by remember { mutableStateOf<String?>(null) }
+    var dragOffsetY by remember { mutableFloatStateOf(0f) }
+    var measuredRowHeightPx by remember { mutableFloatStateOf(with(density) { 64.dp.toPx() }) }
+    val latestItems by rememberUpdatedState(items)
+
+    val handleDragDelta: (String, Float) -> Unit = { itemId, deltaY ->
+        dragOffsetY += deltaY
+        val stepPx = (measuredRowHeightPx + itemSpacingPx).coerceAtLeast(1f)
+        val curIdx = latestItems.indexOfFirst { it.id == itemId }
+        if (curIdx >= 0) {
+            if (dragOffsetY > stepPx * 0.5f && curIdx < latestItems.lastIndex) {
+                val mutable = latestItems.toMutableList()
+                val moved = mutable.removeAt(curIdx)
+                mutable.add(curIdx + 1, moved)
+                items = mutable
+                selectedItemIdx = curIdx + 1
+                dragOffsetY -= stepPx
+                persist(newItems = mutable)
+                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+            } else if (dragOffsetY < -stepPx * 0.5f && curIdx > 0) {
+                val mutable = latestItems.toMutableList()
+                val moved = mutable.removeAt(curIdx)
+                mutable.add(curIdx - 1, moved)
+                items = mutable
+                selectedItemIdx = curIdx - 1
+                dragOffsetY += stepPx
+                persist(newItems = mutable)
+                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+            }
+        }
+    }
+
+    val totalGroupCount = items.size + 1
+
+    LazyColumn(
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(start = 18.dp, end = 18.dp, bottom = 36.dp),
+        verticalArrangement = Arrangement.spacedBy(2.5.dp),
+        userScrollEnabled = draggingItemId == null
+    ) {
+        // Top navigation row (Back arrow + optional Delete)
+        item {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 8.dp, bottom = 10.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(42.dp)
+                        .pieneBounceClickable(pressedScale = 0.9f) {
+                            persist()
+                            onBack()
+                        },
+                    contentAlignment = Alignment.CenterStart
+                ) {
+                    Icon(
+                        imageVector = PieneIcons.ArrowBack,
+                        contentDescription = "Back",
+                        tint = MaterialTheme.colorScheme.onBackground,
+                        modifier = Modifier.size(24.dp)
+                    )
+                }
+
+                if (!isNewRing && config.rings.size > 1) {
+                    Box(
+                        modifier = Modifier
+                            .size(42.dp)
+                            .pieneBounceClickable(pressedScale = 0.9f, onClick = onDelete),
+                        contentAlignment = Alignment.CenterEnd
+                    ) {
+                        Icon(
+                            imageVector = PieneIcons.Delete,
+                            contentDescription = "Delete ring",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(22.dp)
+                        )
+                    }
+                }
+            }
+        }
+
+        // Outlined Name + Icon Picker Pill (matching Screenshot 1!)
+        item {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(18.dp))
+                    .border(
+                        width = 1.2.dp,
+                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f),
+                        shape = RoundedCornerShape(18.dp)
+                    )
+                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Box {
+                    Row(
+                        modifier = Modifier
+                            .pieneBounceClickable(pressedScale = 0.94f) { showIconMenu = true }
+                            .padding(end = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(44.dp)
+                                .clip(RoundedCornerShape(13.dp))
+                                .background(MaterialTheme.colorScheme.surfaceContainerHigh),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = ringIconByKey(iconKey),
+                                contentDescription = "Ring icon",
+                                tint = MaterialTheme.colorScheme.onSurface,
+                                modifier = Modifier.size(22.dp)
+                            )
+                        }
+                        Spacer(Modifier.width(4.dp))
+                        Icon(
+                            imageVector = PieneIcons.ExpandMore,
+                            contentDescription = "Pick icon",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+
+                    DropdownMenu(
+                        expanded = showIconMenu,
+                        onDismissRequest = { showIconMenu = false },
+                        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh
+                    ) {
+                        RING_ICON_OPTIONS.forEach { (key, label) ->
+                            DropdownMenuItem(
+                                text = { Text(label) },
+                                leadingIcon = {
+                                    Icon(ringIconByKey(key), contentDescription = null)
+                                },
+                                onClick = {
+                                    iconKey = key
+                                    showIconMenu = false
+                                    persist(newIcon = key)
+                                }
+                            )
+                        }
+                    }
+                }
+
+                Box(
+                    modifier = Modifier
+                        .padding(horizontal = 8.dp)
+                        .width(1.dp)
+                        .height(28.dp)
+                        .background(MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f))
+                )
+
+                BasicTextField(
+                    value = name,
+                    onValueChange = { next ->
+                        name = next
+                        persist(newName = next)
+                    },
+                    singleLine = true,
+                    textStyle = MaterialTheme.typography.headlineSmall.copy(
+                        color = MaterialTheme.colorScheme.onBackground,
+                        fontWeight = FontWeight.SemiBold
+                    ),
+                    cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                    modifier = Modifier
+                        .weight(1f)
+                        .padding(horizontal = 6.dp, vertical = 4.dp)
+                )
+            }
+            Spacer(Modifier.height(14.dp))
+        }
+
+        // Live Ring Fan Preview Card (matching Screenshot 1!)
+        item {
+            RingFanPreviewCard(
+                ringName = name,
+                iconKey = iconKey,
+                items = items,
+                highlightedIndex = selectedItemIdx
+            )
+            Spacer(Modifier.height(6.dp))
+        }
+
+        // Buttons section header
+        item {
+            PieneSectionLabel(
+                text = "Buttons",
+                trailing = "${items.size} of $MAX_RING_BUTTONS"
+            )
+        }
+
+        itemsIndexed(items, key = { _, item -> item.id }) { index, item ->
+            val isDragging = draggingItemId == item.id
+            val isHighlighted = index == selectedItemIdx
+            val rowShape = if (isDragging) RoundedCornerShape(18.dp)
+            else pieneGroupedItemShape(index, totalGroupCount)
+
+            RingButtonRowCard(
+                item = item,
+                highlighted = isHighlighted,
+                isDragging = isDragging,
+                dragOffsetY = if (isDragging) dragOffsetY else 0f,
+                shape = rowShape,
+                modifier = (if (isDragging) Modifier else Modifier.animateItem())
+                    .zIndex(if (isDragging) 10f else 0f)
+                    .onGloballyPositioned { coords ->
+                        if (coords.size.height > 0) {
+                            measuredRowHeightPx = coords.size.height.toFloat()
+                        }
+                    },
+                onTap = {
+                    if (isHighlighted) {
+                        removeCandidate = item
+                    } else {
+                        selectedItemIdx = index
+                    }
+                },
+                onDragStart = {
+                    draggingItemId = item.id
+                    dragOffsetY = 0f
+                    selectedItemIdx = latestItems.indexOfFirst { it.id == item.id }.coerceAtLeast(0)
+                    haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                },
+                onDragDelta = { deltaY -> handleDragDelta(item.id, deltaY) },
+                onDragEnd = {
+                    draggingItemId = null
+                    dragOffsetY = 0f
+                }
+            )
+        }
+
+        // + Add button (bottom cap of grouped list, unlocked!)
+        item {
+            val canAdd = items.size < MAX_RING_BUTTONS
+            val addShape = pieneGroupedItemShape(items.size, totalGroupCount)
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .pieneBounceClickable(enabled = canAdd, pressedScale = 0.985f) {
+                        showAddButtonSheet = true
+                    }
+                    .clip(addShape)
+                    .background(MaterialTheme.colorScheme.surfaceContainer)
+                    .padding(vertical = 17.dp),
+                horizontalArrangement = Arrangement.Center,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Icon(
+                    imageVector = PieneIcons.Add,
+                    contentDescription = null,
+                    tint = if (canAdd) MaterialTheme.colorScheme.primary
+                    else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f),
+                    modifier = Modifier.size(20.dp)
+                )
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    text = "Add button",
+                    style = MaterialTheme.typography.titleMedium,
+                    color = if (canAdd) MaterialTheme.colorScheme.primary
+                    else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f)
+                )
+            }
+        }
+    }
+
+    if (showAddButtonSheet) {
+        AddSliceBottomSheet(
+            config = config,
+            initialTab = AddSliceTab.APPS,
+            sheveryReady = sheveryReady,
+            allowRingsAndModules = false,
+            spotsLeftOverride = (MAX_RING_BUTTONS - items.size).coerceAtLeast(0),
+            onDismiss = { showAddButtonSheet = false },
+            onPickSlice = { picked ->
+                if (items.size < MAX_RING_BUTTONS) {
+                    val updated = items + picked
+                    items = updated
+                    persist(newItems = updated)
+                }
+            },
+            onRequestShevery = onRequestShevery
+        )
+    }
+
+    removeCandidate?.let { target ->
+        ModalBottomSheet(
+            onDismissRequest = { removeCandidate = null },
+            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+            containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+            contentColor = MaterialTheme.colorScheme.onSurface
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp, vertical = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Text(target.label, style = MaterialTheme.typography.titleLarge)
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .pieneBounceClickable {
+                            val updated = items.filterNot { it.id == target.id }
+                            items = updated
+                            selectedItemIdx = -1
+                            persist(newItems = updated)
+                            removeCandidate = null
+                        }
+                        .clip(RoundedCornerShape(16.dp))
+                        .background(MaterialTheme.colorScheme.errorContainer)
+                        .padding(horizontal = 16.dp, vertical = 14.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(PieneIcons.Delete, contentDescription = null, tint = MaterialTheme.colorScheme.onErrorContainer)
+                    Spacer(Modifier.width(12.dp))
+                    Text(
+                        "Remove button",
+                        style = MaterialTheme.typography.titleMedium,
+                        color = MaterialTheme.colorScheme.onErrorContainer
+                    )
+                }
+                Spacer(Modifier.height(16.dp))
+            }
+        }
+    }
+}
+
+@Composable
+private fun RingButtonRowCard(
+    item: PieSliceItem,
+    highlighted: Boolean,
+    isDragging: Boolean,
+    dragOffsetY: Float,
+    shape: RoundedCornerShape,
+    modifier: Modifier = Modifier,
+    onTap: () -> Unit,
+    onDragStart: () -> Unit,
+    onDragDelta: (Float) -> Unit,
+    onDragEnd: () -> Unit
+) {
+    val context = LocalContext.current
+    val active = highlighted || isDragging
+    val bg by animateColorAsState(
+        targetValue = if (active) MaterialTheme.colorScheme.primaryContainer
+        else MaterialTheme.colorScheme.surfaceContainer,
+        animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
+        label = "ringBtnBg"
+    )
+    val titleColor by animateColorAsState(
+        targetValue = if (active) MaterialTheme.colorScheme.onPrimaryContainer
+        else MaterialTheme.colorScheme.onSurface,
+        animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
+        label = "ringBtnTitle"
+    )
+    val subColor by animateColorAsState(
+        targetValue = if (active) MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.78f)
+        else MaterialTheme.colorScheme.primary.copy(alpha = 0.75f),
+        animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
+        label = "ringBtnSub"
+    )
+    val handleColor by animateColorAsState(
+        targetValue = if (active) MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.8f)
+        else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.65f),
+        animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
+        label = "ringBtnHandle"
+    )
+
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .graphicsLayer {
+                translationY = dragOffsetY
+                if (isDragging) {
+                    scaleX = 1.02f
+                    scaleY = 1.02f
+                    shadowElevation = 14f
+                }
+            }
+            .clip(shape)
+            .background(bg)
+            .clickable(onClick = onTap)
+            .pointerInput(item.id) {
+                detectDragGesturesAfterLongPress(
+                    onDragStart = { onDragStart() },
+                    onDragEnd = { onDragEnd() },
+                    onDragCancel = { onDragEnd() },
+                    onDrag = { change, dragAmount ->
+                        change.consume()
+                        onDragDelta(dragAmount.y)
+                    }
+                )
+            }
+            .padding(start = 16.dp, end = 8.dp, top = 12.dp, bottom = 12.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        if ((item.kind == SliceKind.APP || item.kind == SliceKind.SHORTCUT) && !item.appPackage.isNullOrBlank()) {
+            val drawable = remember(item.appPackage) {
+                AppAndShortcutRepository.loadAppIcon(context, item.appPackage)
+            }
+            AppDrawableIcon(
+                drawable = drawable,
+                contentDescription = item.label,
+                modifier = Modifier.size(40.dp)
+            )
+        } else {
+            PieneIconBadge(
+                icon = sliceIcon(item),
+                highlighted = active,
+                size = 40.dp
+            )
+        }
+
+        Spacer(Modifier.width(14.dp))
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = item.label,
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = if (active) FontWeight.Bold else FontWeight.SemiBold,
+                color = titleColor
+            )
+            if (item.subtitle.isNotBlank()) {
+                Text(
+                    text = item.subtitle,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = subColor
+                )
+            }
+        }
+
+        Box(
+            modifier = Modifier
+                .size(width = 40.dp, height = 38.dp)
+                .pointerInput(item.id) {
+                    detectDragGestures(
+                        onDragStart = { onDragStart() },
+                        onDragEnd = { onDragEnd() },
+                        onDragCancel = { onDragEnd() },
+                        onDrag = { change, dragAmount ->
+                            change.consume()
+                            onDragDelta(dragAmount.y)
+                        }
+                    )
+                },
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(
+                imageVector = PieneIcons.DragHandle,
+                contentDescription = "Reorder button",
+                tint = handleColor,
+                modifier = Modifier.size(22.dp)
+            )
+        }
+    }
+}
+
+@Composable
+private fun RingFanPreviewCard(
+    ringName: String,
+    iconKey: String,
+    items: List<PieSliceItem>,
+    highlightedIndex: Int
+) {
+    val context = LocalContext.current
+    val primaryArgb = MaterialTheme.colorScheme.primary.toArgb()
+    val onPrimaryArgb = MaterialTheme.colorScheme.onPrimary.toArgb()
+    val surfaceArgb = MaterialTheme.colorScheme.surfaceContainerHigh.toArgb()
+    val onSurfaceArgb = MaterialTheme.colorScheme.onSurface.toArgb()
+
+    val appDrawables: Map<String, Drawable?> = remember(items) {
+        items.mapNotNull { it.appPackage }
+            .distinct()
+            .associateWith { pkg -> AppAndShortcutRepository.loadAppIcon(context, pkg) }
+    }
+
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(215.dp)
+            .clip(RoundedCornerShape(24.dp))
+            .background(MaterialTheme.colorScheme.surfaceContainerLowest)
+    ) {
+        Canvas(modifier = Modifier.fillMaxSize()) {
+            val nc: AndroidCanvas = drawContext.canvas.nativeCanvas
+            val cx = size.width * 0.45f
+            val cy = size.height * 1.05f
+            val parentInnerR = size.height * 0.30f
+            val parentOuterR = size.height * 0.65f
+            val parentMidAngle = -68f // tilts nicely up-right matching Screenshot 1
+            val parentHalfSweep = 16f
+
+            val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
+
+            // 1. Peach parent wedge
+            val parentPath = buildFanSectorPath(
+                cx = cx,
+                cy = cy,
+                innerR = parentInnerR,
+                outerR = parentOuterR,
+                startDeg = parentMidAngle - parentHalfSweep,
+                sweepDeg = parentHalfSweep * 2f,
+                cornerR = 13.dp.toPx()
+            )
+            fillPaint.color = primaryArgb
+            nc.drawPath(parentPath, fillPaint)
+
+            // Parent ring icon
+            val parentIconR = (parentInnerR + parentOuterR) * 0.5f
+            val parentRad = Math.toRadians(parentMidAngle.toDouble())
+            PieCanvasIcons.drawSliceIcon(
+                context = context,
+                canvas = nc,
+                slice = PieSliceItem(
+                    kind = SliceKind.RING,
+                    label = ringName,
+                    ringId = iconKey
+                ),
+                cx = cx + cos(parentRad).toFloat() * parentIconR,
+                cy = cy + sin(parentRad).toFloat() * parentIconR,
+                sizePx = 20.dp.toPx(),
+                tintColor = onPrimaryArgb,
+                ringIconKey = iconKey
+            )
+
+            // 2. Curved fan of button wedges around the parent
+            val count = items.size
+            if (count > 0) {
+                val fanInnerR = parentOuterR + 6.dp.toPx()
+                val fanOuterR = fanInnerR + 40.dp.toPx()
+                val gapDeg = 2.6f
+                val perDeg = 18.5f
+                val totalSpan = count * perDeg + (count - 1) * gapDeg
+                val startDeg = parentMidAngle - totalSpan / 2f
+
+                items.forEachIndexed { idx, item ->
+                    val segStart = startDeg + idx * (perDeg + gapDeg)
+                    val segCenter = segStart + perDeg / 2f
+                    val isSelected = idx == highlightedIndex
+                    val extra = if (isSelected) 3.dp.toPx() else 0f
+
+                    val tilePath = buildFanSectorPath(
+                        cx = cx,
+                        cy = cy,
+                        innerR = fanInnerR,
+                        outerR = fanOuterR + extra,
+                        startDeg = segStart,
+                        sweepDeg = perDeg,
+                        cornerR = 11.dp.toPx()
+                    )
+                    fillPaint.color = if (isSelected) primaryArgb else surfaceArgb
+                    nc.drawPath(tilePath, fillPaint)
+
+                    val midR = (fanInnerR + fanOuterR + extra) * 0.5f
+                    val rad = Math.toRadians(segCenter.toDouble())
+                    val ix = cx + cos(rad).toFloat() * midR
+                    val iy = cy + sin(rad).toFloat() * midR
+                    val iconSize = 24.dp.toPx()
+                    PieCanvasIcons.drawSliceIcon(
+                        context = context,
+                        canvas = nc,
+                        slice = item,
+                        cx = ix,
+                        cy = iy,
+                        sizePx = iconSize,
+                        tintColor = if (isSelected) onPrimaryArgb else onSurfaceArgb
+                    )
+                }
+            }
+        }
+    }
+}
+
+private fun buildFanSectorPath(
+    cx: Float,
+    cy: Float,
+    innerR: Float,
+    outerR: Float,
+    startDeg: Float,
+    sweepDeg: Float,
+    cornerR: Float
+): AndroidPath {
+    val path = AndroidPath()
+    val endDeg = startDeg + sweepDeg
+    val rCorner = cornerR.coerceAtMost((outerR - innerR) * 0.42f)
+    val angOuter = Math.toDegrees((rCorner / outerR).toDouble()).toFloat().coerceAtMost(sweepDeg * 0.35f)
+    val angInner = Math.toDegrees((rCorner / innerR).toDouble()).toFloat().coerceAtMost(sweepDeg * 0.35f)
+
+    fun pt(r: Float, deg: Float): Pair<Float, Float> {
+        val rad = Math.toRadians(deg.toDouble())
+        return cx + cos(rad).toFloat() * r to cy + sin(rad).toFloat() * r
+    }
+
+    val outerRect = RectF(cx - outerR, cy - outerR, cx + outerR, cy + outerR)
+    val innerRect = RectF(cx - innerR, cy - innerR, cx + innerR, cy + innerR)
+
+    val (s1x, s1y) = pt(innerR + rCorner, startDeg)
+    val (o1x, o1y) = pt(outerR - rCorner, startDeg)
+    val (oc1x, oc1y) = pt(outerR, startDeg)
+    val (o2x, o2y) = pt(outerR, startDeg + angOuter)
+
+    val (oc2x, oc2y) = pt(outerR, endDeg)
+    val (e1x, e1y) = pt(outerR - rCorner, endDeg)
+    val (e2x, e2y) = pt(innerR + rCorner, endDeg)
+    val (ic2x, ic2y) = pt(innerR, endDeg)
+    val (i1x, i1y) = pt(innerR, endDeg - angInner)
+    val (ic1x, ic1y) = pt(innerR, startDeg)
+
+    path.moveTo(s1x, s1y)
+    path.lineTo(o1x, o1y)
+    path.quadTo(oc1x, oc1y, o2x, o2y)
+    path.arcTo(outerRect, startDeg + angOuter, (sweepDeg - 2f * angOuter).coerceAtLeast(0.5f), false)
+    path.quadTo(oc2x, oc2y, e1x, e1y)
+    path.lineTo(e2x, e2y)
+    path.quadTo(ic2x, ic2y, i1x, i1y)
+    path.arcTo(innerRect, endDeg - angInner, -(sweepDeg - 2f * angInner).coerceAtLeast(0.5f), false)
+    path.quadTo(ic1x, ic1y, s1x, s1y)
+    path.close()
+    return path
+}
