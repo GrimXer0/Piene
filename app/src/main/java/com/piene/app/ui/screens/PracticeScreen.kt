@@ -38,7 +38,8 @@ import com.piene.app.overlay.PieOverlayView
 @Composable
 fun PracticeOverlayScreen(
     config: PieneConfig,
-    onClose: () -> Unit
+    onClose: () -> Unit,
+    onBrightnessPermissionNeeded: () -> Unit = {}
 ) {
     val accent = MaterialTheme.colorScheme.primary.toArgb()
     val onAccent = MaterialTheme.colorScheme.onPrimary.toArgb()
@@ -111,7 +112,8 @@ fun PracticeOverlayScreen(
                         onDismissed = {
                             pieView?.let { root.removeView(it) }
                             pieView = null
-                        }
+                        },
+                        onBrightnessPermissionNeeded = onBrightnessPermissionNeeded
                     )
                     pieView = pv
                     root.addView(

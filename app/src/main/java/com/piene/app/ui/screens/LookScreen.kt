@@ -42,9 +42,12 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.piene.app.ui.components.pieneBounceClickable
 import com.piene.app.model.LookConfig
@@ -107,29 +110,52 @@ fun LookScreen(
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
 
-        // Theme Picker (Expressive & Solid)
+        // Theme Picker (Expressive, Solid, Neural Expressive)
         item {
             PieneSectionLabel(text = "Theme")
+            val neuralBrush = remember {
+                Brush.linearGradient(
+                    colors = listOf(
+                        Color(0xFF4285F4),
+                        Color(0xFF6B72FF),
+                        Color(0xFF9B72CB),
+                        Color(0xFFD96570)
+                    )
+                )
+            }
             Row(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
                 horizontalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 PieThemeId.entries.forEach { themeId ->
                     val selected = look.activeTheme == themeId
+                    val isNeural = themeId == PieThemeId.NEURAL_EXPRESSIVE
+                    val borderModifier = if (selected && isNeural) {
+                        Modifier.border(
+                            width = 2.dp,
+                            brush = neuralBrush,
+                            shape = RoundedCornerShape(22.dp)
+                        )
+                    } else {
+                        Modifier.border(
+                            width = if (selected) 2.dp else 1.dp,
+                            color = if (selected) MaterialTheme.colorScheme.primary
+                            else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.25f),
+                            shape = RoundedCornerShape(22.dp)
+                        )
+                    }
                     Column(
                         modifier = Modifier
-                            .weight(1f)
+                            .width(164.dp)
+                            .testTag("theme_option_${themeId.name.lowercase()}")
                             .pieneBounceClickable(pressedScale = 0.96f) {
                                 onUpdateLook { it.copy(activeTheme = themeId) }
                             }
                             .clip(RoundedCornerShape(22.dp))
                             .background(MaterialTheme.colorScheme.surfaceContainer)
-                            .border(
-                                width = if (selected) 2.dp else 1.dp,
-                                color = if (selected) MaterialTheme.colorScheme.primary
-                                else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.25f),
-                                shape = RoundedCornerShape(22.dp)
-                            )
+                            .then(borderModifier)
                             .padding(10.dp)
                     ) {
                         PienePiePreviewCard(
@@ -141,14 +167,30 @@ fun LookScreen(
                             compact = true
                         )
                         Spacer(Modifier.height(10.dp))
-                        Text(
-                            text = themeId.label,
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                            color = if (selected) MaterialTheme.colorScheme.primary
-                            else MaterialTheme.colorScheme.onSurface,
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp),
                             modifier = Modifier.padding(horizontal = 4.dp)
-                        )
+                        ) {
+                            if (isNeural) {
+                                Icon(
+                                    imageVector = PieneIcons.Sparkles,
+                                    contentDescription = null,
+                                    tint = if (selected) Color(0xFF6B72FF) else MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(15.dp)
+                                )
+                            }
+                            Text(
+                                text = themeId.label,
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                color = if (selected && isNeural) Color(0xFF7B8BFF)
+                                else if (selected) MaterialTheme.colorScheme.primary
+                                else MaterialTheme.colorScheme.onSurface,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
                     }
                 }
             }

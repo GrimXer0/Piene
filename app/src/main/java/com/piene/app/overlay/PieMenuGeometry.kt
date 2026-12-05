@@ -2,12 +2,17 @@ package com.piene.app.overlay
 
 import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.Matrix
 import android.graphics.Paint
 import android.graphics.Path
+import android.graphics.RadialGradient
 import android.graphics.RectF
+import android.graphics.Shader
+import android.graphics.SweepGradient
 import android.graphics.Typeface
 import androidx.core.graphics.ColorUtils
 import com.piene.app.model.PieColorStyle
+import com.piene.app.model.PieThemeId
 import com.piene.app.model.SliderKind
 import kotlin.math.abs
 import kotlin.math.cos
@@ -28,6 +33,9 @@ object PieMenuGeometry {
         val onActive: Int
     )
 
+    fun isDarkSurface(surfaceColor: Int): Boolean =
+        ColorUtils.calculateLuminance(surfaceColor) < 0.5
+
     fun resolvePieColors(
         style: PieColorStyle,
         accentColor: Int,
@@ -35,46 +43,91 @@ object PieMenuGeometry {
         surfaceColor: Int,
         onSurfaceColor: Int,
         idleAlphaMul: Float = 1f,
-        activeAlphaMul: Float = 1f
+        activeAlphaMul: Float = 1f,
+        theme: PieThemeId = PieThemeId.EXPRESSIVE
     ): PieResolvedColors {
-        val isDark = ColorUtils.calculateLuminance(surfaceColor) < 0.5
+        val isDark = isDarkSurface(surfaceColor)
         val baseIdle: Int
         val baseActive: Int
         val baseOnIdle: Int
         val baseOnActive: Int
 
-        when (style) {
-            PieColorStyle.TONAL -> {
-                baseIdle = surfaceColor
-                baseActive = accentColor
-                baseOnIdle = onSurfaceColor
-                baseOnActive = onAccentColor
-            }
-            PieColorStyle.VIBRANT -> {
-                baseIdle = ColorUtils.blendARGB(surfaceColor, accentColor, if (isDark) 0.24f else 0.18f)
-                val hsv = FloatArray(3)
-                Color.colorToHSV(accentColor, hsv)
-                hsv[1] = (hsv[1] * 1.32f + 0.10f).coerceIn(0f, 1f)
-                hsv[2] = if (isDark) (hsv[2] * 1.06f).coerceIn(0f, 1f) else (hsv[2] * 0.94f).coerceIn(0f, 1f)
-                baseActive = Color.HSVToColor(hsv)
-                baseOnIdle = onSurfaceColor
-                baseOnActive = if (ColorUtils.calculateLuminance(baseActive) > 0.45) {
-                    Color.argb(255, 22, 16, 14)
-                } else {
-                    Color.WHITE
+        if (theme == PieThemeId.NEURAL_EXPRESSIVE) {
+            when (style) {
+                PieColorStyle.TONAL -> {
+                    if (isDark) {
+                        baseIdle = Color.argb(255, 20, 25, 44)
+                        baseActive = Color.argb(255, 86, 120, 255)
+                        baseOnIdle = Color.argb(255, 228, 236, 255)
+                        baseOnActive = Color.WHITE
+                    } else {
+                        baseIdle = Color.argb(255, 237, 241, 255)
+                        baseActive = Color.argb(255, 68, 110, 248)
+                        baseOnIdle = Color.argb(255, 24, 31, 58)
+                        baseOnActive = Color.WHITE
+                    }
+                }
+                PieColorStyle.VIBRANT -> {
+                    if (isDark) {
+                        baseIdle = Color.argb(255, 27, 24, 56)
+                        baseActive = Color.argb(255, 128, 102, 255)
+                        baseOnIdle = Color.argb(255, 240, 236, 255)
+                        baseOnActive = Color.WHITE
+                    } else {
+                        baseIdle = Color.argb(255, 232, 234, 255)
+                        baseActive = Color.argb(255, 96, 82, 246)
+                        baseOnIdle = Color.argb(255, 26, 23, 64)
+                        baseOnActive = Color.WHITE
+                    }
+                }
+                PieColorStyle.MONOCHROME -> {
+                    if (isDark) {
+                        baseIdle = Color.argb(255, 26, 29, 40)
+                        baseActive = Color.argb(255, 236, 242, 255)
+                        baseOnIdle = Color.argb(255, 232, 237, 248)
+                        baseOnActive = Color.argb(255, 16, 20, 32)
+                    } else {
+                        baseIdle = Color.argb(255, 234, 238, 248)
+                        baseActive = Color.argb(255, 24, 29, 46)
+                        baseOnIdle = Color.argb(255, 24, 29, 46)
+                        baseOnActive = Color.WHITE
+                    }
                 }
             }
-            PieColorStyle.MONOCHROME -> {
-                if (isDark) {
-                    baseIdle = Color.argb(255, 42, 42, 45)
-                    baseActive = Color.WHITE
-                    baseOnIdle = Color.argb(255, 240, 240, 244)
-                    baseOnActive = Color.argb(255, 20, 20, 22)
-                } else {
-                    baseIdle = Color.argb(255, 228, 228, 232)
-                    baseActive = Color.argb(255, 28, 28, 30)
-                    baseOnIdle = Color.argb(255, 28, 28, 30)
-                    baseOnActive = Color.WHITE
+        } else {
+            when (style) {
+                PieColorStyle.TONAL -> {
+                    baseIdle = surfaceColor
+                    baseActive = accentColor
+                    baseOnIdle = onSurfaceColor
+                    baseOnActive = onAccentColor
+                }
+                PieColorStyle.VIBRANT -> {
+                    baseIdle = ColorUtils.blendARGB(surfaceColor, accentColor, if (isDark) 0.24f else 0.18f)
+                    val hsv = FloatArray(3)
+                    Color.colorToHSV(accentColor, hsv)
+                    hsv[1] = (hsv[1] * 1.32f + 0.10f).coerceIn(0f, 1f)
+                    hsv[2] = if (isDark) (hsv[2] * 1.06f).coerceIn(0f, 1f) else (hsv[2] * 0.94f).coerceIn(0f, 1f)
+                    baseActive = Color.HSVToColor(hsv)
+                    baseOnIdle = onSurfaceColor
+                    baseOnActive = if (ColorUtils.calculateLuminance(baseActive) > 0.45) {
+                        Color.argb(255, 22, 16, 14)
+                    } else {
+                        Color.WHITE
+                    }
+                }
+                PieColorStyle.MONOCHROME -> {
+                    if (isDark) {
+                        baseIdle = Color.argb(255, 42, 42, 45)
+                        baseActive = Color.WHITE
+                        baseOnIdle = Color.argb(255, 240, 240, 244)
+                        baseOnActive = Color.argb(255, 20, 20, 22)
+                    } else {
+                        baseIdle = Color.argb(255, 228, 228, 232)
+                        baseActive = Color.argb(255, 28, 28, 30)
+                        baseOnIdle = Color.argb(255, 28, 28, 30)
+                        baseOnActive = Color.WHITE
+                    }
                 }
             }
         }
@@ -90,6 +143,328 @@ object PieMenuGeometry {
     fun withAlpha(color: Int, alphaMul: Float): Int {
         val a = (255f * alphaMul).toInt().coerceIn(0, 255)
         return Color.argb(a, Color.red(color), Color.green(color), Color.blue(color))
+    }
+
+    fun createNeuralActiveShader(
+        cx: Float,
+        cy: Float,
+        style: PieColorStyle,
+        isDark: Boolean,
+        alphaMul: Float,
+        phaseDeg: Float = 0f
+    ): Shader {
+        val rawColors = when (style) {
+            PieColorStyle.TONAL -> intArrayOf(
+                Color.rgb(56, 182, 255),   // Sky cyan spark
+                Color.rgb(66, 133, 244),   // Google sapphire blue
+                Color.rgb(107, 114, 255),  // Neural indigo
+                Color.rgb(155, 114, 203),  // Gemini amethyst
+                Color.rgb(217, 101, 112),  // Warm neural orchid-coral
+                Color.rgb(122, 138, 255),  // Periwinkle bridge
+                Color.rgb(56, 182, 255)    // Seamless wrap
+            )
+            PieColorStyle.VIBRANT -> intArrayOf(
+                Color.rgb(34, 211, 238),   // Luminous cyan
+                Color.rgb(59, 130, 246),   // Electric blue
+                Color.rgb(139, 92, 246),   // Vivid violet
+                Color.rgb(217, 70, 239),   // Iridescent orchid
+                Color.rgb(244, 114, 182),  // Rose sparkle
+                Color.rgb(99, 102, 241),   // Deep indigo
+                Color.rgb(34, 211, 238)
+            )
+            PieColorStyle.MONOCHROME -> if (isDark) {
+                intArrayOf(
+                    Color.rgb(212, 224, 255),
+                    Color.rgb(255, 255, 255),
+                    Color.rgb(196, 210, 248),
+                    Color.rgb(240, 244, 255),
+                    Color.rgb(212, 224, 255)
+                )
+            } else {
+                intArrayOf(
+                    Color.rgb(24, 30, 50),
+                    Color.rgb(54, 66, 104),
+                    Color.rgb(28, 34, 58),
+                    Color.rgb(66, 78, 118),
+                    Color.rgb(24, 30, 50)
+                )
+            }
+        }
+        val colors = IntArray(rawColors.size) { withAlpha(rawColors[it], alphaMul) }
+        val shader = SweepGradient(cx, cy, colors, null)
+        val matrix = Matrix().apply { setRotate(phaseDeg - 35f, cx, cy) }
+        shader.setLocalMatrix(matrix)
+        return shader
+    }
+
+    fun createNeuralIdleShader(
+        cx: Float,
+        cy: Float,
+        innerR: Float,
+        outerR: Float,
+        style: PieColorStyle,
+        isDark: Boolean,
+        alphaMul: Float
+    ): Shader {
+        val safeOuter = outerR.coerceAtLeast(16f)
+        val innerStop = (innerR / safeOuter).coerceIn(0f, 0.85f)
+        val rawColors = when (style) {
+            PieColorStyle.TONAL -> if (isDark) {
+                intArrayOf(
+                    Color.rgb(17, 21, 38),
+                    Color.rgb(25, 32, 56),
+                    Color.rgb(34, 42, 74)
+                )
+            } else {
+                intArrayOf(
+                    Color.rgb(230, 236, 255),
+                    Color.rgb(242, 245, 255),
+                    Color.rgb(251, 252, 255)
+                )
+            }
+            PieColorStyle.VIBRANT -> if (isDark) {
+                intArrayOf(
+                    Color.rgb(22, 19, 48),
+                    Color.rgb(34, 29, 72),
+                    Color.rgb(48, 38, 96)
+                )
+            } else {
+                intArrayOf(
+                    Color.rgb(224, 228, 255),
+                    Color.rgb(238, 240, 255),
+                    Color.rgb(250, 248, 255)
+                )
+            }
+            PieColorStyle.MONOCHROME -> if (isDark) {
+                intArrayOf(
+                    Color.rgb(22, 24, 34),
+                    Color.rgb(32, 36, 48),
+                    Color.rgb(44, 49, 64)
+                )
+            } else {
+                intArrayOf(
+                    Color.rgb(226, 230, 242),
+                    Color.rgb(238, 241, 250),
+                    Color.rgb(249, 250, 254)
+                )
+            }
+        }
+        val colors = IntArray(rawColors.size) { withAlpha(rawColors[it], alphaMul) }
+        val stops = floatArrayOf(innerStop, (innerStop + 1f) * 0.52f, 1f)
+        return RadialGradient(cx, cy, safeOuter, colors, stops, Shader.TileMode.CLAMP)
+    }
+
+    fun createNeuralRimShader(
+        cx: Float,
+        cy: Float,
+        style: PieColorStyle,
+        isDark: Boolean,
+        isActive: Boolean,
+        alphaMul: Float,
+        phaseDeg: Float = 0f
+    ): Shader {
+        val rimAlpha = if (isActive) {
+            (if (isDark) 0.94f else 0.88f) * alphaMul
+        } else {
+            (if (isDark) 0.52f else 0.56f) * alphaMul
+        }
+        val rawColors = when (style) {
+            PieColorStyle.MONOCHROME -> if (isDark) {
+                intArrayOf(
+                    Color.rgb(255, 255, 255),
+                    Color.rgb(176, 194, 232),
+                    Color.rgb(236, 242, 255),
+                    Color.rgb(164, 182, 224),
+                    Color.rgb(255, 255, 255)
+                )
+            } else {
+                intArrayOf(
+                    Color.rgb(92, 108, 152),
+                    Color.rgb(156, 170, 210),
+                    Color.rgb(74, 88, 130),
+                    Color.rgb(144, 160, 202),
+                    Color.rgb(92, 108, 152)
+                )
+            }
+            PieColorStyle.VIBRANT -> intArrayOf(
+                Color.rgb(125, 243, 255),
+                Color.rgb(96, 165, 250),
+                Color.rgb(192, 132, 252),
+                Color.rgb(249, 168, 212),
+                Color.rgb(129, 140, 248),
+                Color.rgb(125, 243, 255)
+            )
+            PieColorStyle.TONAL -> if (isActive) {
+                intArrayOf(
+                    Color.rgb(186, 236, 255),
+                    Color.rgb(124, 179, 255),
+                    Color.rgb(196, 162, 255),
+                    Color.rgb(255, 178, 194),
+                    Color.rgb(148, 184, 255),
+                    Color.rgb(186, 236, 255)
+                )
+            } else {
+                intArrayOf(
+                    Color.rgb(96, 200, 255),
+                    Color.rgb(98, 146, 255),
+                    Color.rgb(174, 132, 232),
+                    Color.rgb(228, 134, 156),
+                    Color.rgb(112, 160, 255),
+                    Color.rgb(96, 200, 255)
+                )
+            }
+        }
+        val colors = IntArray(rawColors.size) { withAlpha(rawColors[it], rimAlpha) }
+        val shader = SweepGradient(cx, cy, colors, null)
+        val matrix = Matrix().apply { setRotate(phaseDeg + 15f, cx, cy) }
+        shader.setLocalMatrix(matrix)
+        return shader
+    }
+
+    fun drawNeuralAuraBackdrop(
+        canvas: Canvas,
+        cx: Float,
+        cy: Float,
+        outerR: Float,
+        style: PieColorStyle,
+        isDark: Boolean,
+        alphaMul: Float,
+        phaseDeg: Float = 0f
+    ) {
+        if (alphaMul <= 0.02f) return
+        val auraR = (outerR * 1.42f).coerceAtLeast(24f)
+        val peakAlpha = (if (isDark) 0.30f else 0.20f) * alphaMul
+        val midAlpha = (if (isDark) 0.16f else 0.10f) * alphaMul
+        val (c1, c2) = when (style) {
+            PieColorStyle.MONOCHROME -> Color.rgb(148, 168, 220) to Color.rgb(192, 204, 238)
+            PieColorStyle.VIBRANT -> Color.rgb(99, 102, 241) to Color.rgb(217, 70, 239)
+            PieColorStyle.TONAL -> Color.rgb(66, 133, 244) to Color.rgb(155, 114, 203)
+        }
+        val auraPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            shader = RadialGradient(
+                cx,
+                cy,
+                auraR,
+                intArrayOf(
+                    withAlpha(c1, peakAlpha),
+                    withAlpha(c2, midAlpha),
+                    Color.TRANSPARENT
+                ),
+                floatArrayOf(0.28f, 0.68f, 1f),
+                Shader.TileMode.CLAMP
+            )
+        }
+        canvas.drawCircle(cx, cy, auraR, auraPaint)
+
+        // Subtle luminous neural shimmer ring orbiting just beneath the outer edge
+        val ringPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            this.style = Paint.Style.STROKE
+            strokeWidth = (outerR * 0.085f).coerceAtLeast(4f)
+            shader = createNeuralRimShader(cx, cy, style, isDark, isActive = false, alphaMul = alphaMul * 0.24f, phaseDeg = phaseDeg)
+        }
+        canvas.drawCircle(cx, cy, outerR * 0.94f, ringPaint)
+    }
+
+    fun applyNeuralShadow(
+        paint: Paint,
+        shadowPercent: Int,
+        shadowSoftnessPercent: Int,
+        unitPx: Float,
+        isActive: Boolean,
+        isDark: Boolean,
+        alphaMul: Float = 1f
+    ) {
+        if (shadowPercent <= 0 || alphaMul <= 0.02f) {
+            paint.clearShadowLayer()
+            return
+        }
+        val strength = (shadowPercent / 100f).coerceIn(0f, 1f)
+        val radius = (2.5f + (shadowSoftnessPercent / 100f) * 18f) * unitPx
+        val dy = (if (isActive) 1.5f else 1.8f + (shadowSoftnessPercent / 100f) * 3.0f) * unitPx
+        val glowColor = if (isActive) {
+            val a = ((strength * 175f + 35f) * alphaMul).toInt().coerceIn(0, 215)
+            if (isDark) Color.argb(a, 108, 126, 255) else Color.argb(a, 78, 108, 248)
+        } else {
+            val a = (strength * 140f * alphaMul).toInt().coerceIn(0, 180)
+            if (isDark) Color.argb(a, 8, 12, 32) else Color.argb(a, 54, 72, 148)
+        }
+        paint.setShadowLayer(radius.coerceAtLeast(0.5f), 0f, dy, glowColor)
+    }
+
+    fun drawNeuralStyledPath(
+        canvas: Canvas,
+        path: Path,
+        fillPaint: Paint,
+        strokePaint: Paint,
+        cx: Float,
+        cy: Float,
+        innerR: Float,
+        outerR: Float,
+        isActive: Boolean,
+        style: PieColorStyle,
+        isDark: Boolean,
+        alphaMul: Float,
+        phaseDeg: Float,
+        unitPx: Float,
+        bevelEnabled: Boolean,
+        shadowPercent: Int,
+        shadowSoftnessPercent: Int
+    ) {
+        applyNeuralShadow(fillPaint, shadowPercent, shadowSoftnessPercent, unitPx, isActive, isDark, alphaMul)
+        fillPaint.shader = if (isActive) {
+            createNeuralActiveShader(cx, cy, style, isDark, alphaMul, phaseDeg)
+        } else {
+            createNeuralIdleShader(cx, cy, innerR, outerR, style, isDark, alphaMul)
+        }
+        canvas.drawPath(path, fillPaint)
+        fillPaint.shader = null
+
+        // Signature Gemini iridescent rim lighting
+        val rimWidth = (if (isActive) 1.65f else 1.2f) * unitPx
+        strokePaint.shader = createNeuralRimShader(cx, cy, style, isDark, isActive, alphaMul, phaseDeg)
+        strokePaint.strokeWidth = rimWidth.coerceAtLeast(0.95f)
+        canvas.drawPath(path, strokePaint)
+        strokePaint.shader = null
+
+        if (bevelEnabled) {
+            strokePaint.color = Color.argb(((if (isActive) 92f else 54f) * alphaMul).toInt().coerceIn(0, 255), 255, 255, 255)
+            strokePaint.strokeWidth = (0.85f * unitPx).coerceAtLeast(0.65f)
+            canvas.drawPath(path, strokePaint)
+        }
+    }
+
+    fun drawNeuralStyledHub(
+        canvas: Canvas,
+        cx: Float,
+        cy: Float,
+        hubR: Float,
+        hubPaint: Paint,
+        strokePaint: Paint,
+        style: PieColorStyle,
+        isDark: Boolean,
+        alphaMul: Float,
+        phaseDeg: Float,
+        unitPx: Float,
+        bevelEnabled: Boolean,
+        shadowPercent: Int,
+        shadowSoftnessPercent: Int
+    ) {
+        applyNeuralShadow(hubPaint, shadowPercent, shadowSoftnessPercent, unitPx, isActive = false, isDark = isDark, alphaMul = alphaMul)
+        hubPaint.shader = createNeuralIdleShader(cx, cy, 0f, hubR, style, isDark, alphaMul)
+        canvas.drawCircle(cx, cy, hubR, hubPaint)
+        hubPaint.shader = null
+
+        // Luminous iridescent Gemini ring around the center orb
+        strokePaint.shader = createNeuralRimShader(cx, cy, style, isDark, isActive = true, alphaMul = alphaMul * 0.78f, phaseDeg = phaseDeg)
+        strokePaint.strokeWidth = (1.55f * unitPx).coerceAtLeast(1.0f)
+        canvas.drawCircle(cx, cy, hubR, strokePaint)
+        strokePaint.shader = null
+
+        if (bevelEnabled) {
+            strokePaint.color = Color.argb((64 * alphaMul).toInt().coerceIn(0, 255), 255, 255, 255)
+            strokePaint.strokeWidth = (0.85f * unitPx).coerceAtLeast(0.65f)
+            canvas.drawCircle(cx, cy, (hubR - 1.2f * unitPx).coerceAtLeast(2f), strokePaint)
+        }
     }
 
     fun computeTotalSpanDeg(sliceCount: Int, fillTheEdge: Boolean): Float {

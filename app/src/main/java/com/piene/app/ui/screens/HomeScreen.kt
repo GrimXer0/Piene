@@ -1,5 +1,10 @@
 package com.piene.app.ui.screens
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -39,6 +44,8 @@ import com.piene.app.ui.components.MainTab
 import com.piene.app.ui.components.PiePreviewOrientation
 import com.piene.app.ui.components.PieneIconBadge
 import com.piene.app.ui.components.PieneIcons
+import com.piene.app.ui.components.PienePermissionBanner
+import com.piene.app.ui.components.PienePermissionPrompt
 import com.piene.app.ui.components.PienePiePreviewCard
 import com.piene.app.ui.components.PieneScreenHeader
 import com.piene.app.ui.components.PieneSwitch
@@ -56,7 +63,10 @@ fun HomeScreen(
     onOpenPractice: () -> Unit,
     onNavigateTab: (MainTab) -> Unit,
     onOpenSliders: () -> Unit,
-    onOpenRings: () -> Unit
+    onOpenRings: () -> Unit,
+    missingPermissionPrompt: PienePermissionPrompt? = null,
+    onPromptPermission: (PienePermissionPrompt) -> Unit = {},
+    onDismissPermissionBanner: () -> Unit = {}
 ) {
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
@@ -129,6 +139,26 @@ fun HomeScreen(
                         else onToggleEnabled(checked)
                     }
                 )
+            }
+        }
+
+        // Contextual non-intrusive setup banner when an active pie feature needs a permission
+        item {
+            AnimatedVisibility(
+                visible = missingPermissionPrompt != null,
+                enter = fadeIn() + expandVertically(),
+                exit = fadeOut() + shrinkVertically()
+            ) {
+                missingPermissionPrompt?.let { prompt ->
+                    PienePermissionBanner(
+                        icon = prompt.icon,
+                        title = prompt.bannerTitle,
+                        subtitle = prompt.bannerSubtitle,
+                        actionLabel = "Allow",
+                        onAction = { onPromptPermission(prompt) },
+                        onDismiss = onDismissPermissionBanner
+                    )
+                }
             }
         }
 

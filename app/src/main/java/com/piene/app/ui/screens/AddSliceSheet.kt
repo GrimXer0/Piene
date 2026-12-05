@@ -781,13 +781,19 @@ fun RingEditorBottomSheet(
 
             // Live preview card matching active pie theme & look settings
             if (items.isNotEmpty()) {
+                val activeTheme = config.look.activeTheme
+                val isSolidMerged = activeTheme == com.piene.app.model.PieThemeId.SOLID
+                val isNeuralExpressive = activeTheme == com.piene.app.model.PieThemeId.NEURAL_EXPRESSIVE
                 val cust = config.look.currentCustomization()
+                val surfaceArgb = MaterialTheme.colorScheme.surfaceContainerHigh.toArgb()
+                val isDarkSurface = com.piene.app.overlay.PieMenuGeometry.isDarkSurface(surfaceArgb)
                 val colors = com.piene.app.overlay.PieMenuGeometry.resolvePieColors(
                     style = cust.colorStyle,
                     accentColor = MaterialTheme.colorScheme.primary.toArgb(),
                     onAccentColor = MaterialTheme.colorScheme.onPrimary.toArgb(),
-                    surfaceColor = MaterialTheme.colorScheme.surfaceContainerHigh.toArgb(),
-                    onSurfaceColor = MaterialTheme.colorScheme.onSurface.toArgb()
+                    surfaceColor = surfaceArgb,
+                    onSurfaceColor = MaterialTheme.colorScheme.onSurface.toArgb(),
+                    theme = activeTheme
                 )
                 Box(
                     modifier = Modifier
@@ -813,6 +819,9 @@ fun RingEditorBottomSheet(
                         val fillPaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
                             style = android.graphics.Paint.Style.FILL
                         }
+                        val strokePaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+                            style = android.graphics.Paint.Style.STROKE
+                        }
                         com.piene.app.overlay.PieMenuGeometry.applyShadow(fillPaint, cust.shadowPercent, cust.shadowSoftnessPercent, unitPx)
                         val bevelPaint = if (cust.bevelEnabled) {
                             android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
@@ -822,14 +831,49 @@ fun RingEditorBottomSheet(
                             }
                         } else null
 
+                        if (isNeuralExpressive) {
+                            com.piene.app.overlay.PieMenuGeometry.drawNeuralAuraBackdrop(
+                                canvas = nc,
+                                cx = cx,
+                                cy = cy,
+                                outerR = 118.dp.toPx(),
+                                style = cust.colorStyle,
+                                isDark = isDarkSurface,
+                                alphaMul = 1f,
+                                phaseDeg = 0f
+                            )
+                        }
+
                         val wedgePath = com.piene.app.overlay.PieMenuGeometry.buildRoundedAnnularSector(
                             cx = cx, cy = cy, innerR = wInner, outerR = wOuter,
                             startAngleDeg = 248f, sweepAngleDeg = 44f,
                             cornerRadius = (cust.cornerRadiusDp * unitPx).coerceAtLeast(5.dp.toPx())
                         )
-                        fillPaint.color = colors.active
-                        nc.drawPath(wedgePath, fillPaint)
-                        if (bevelPaint != null) nc.drawPath(wedgePath, bevelPaint)
+                        if (isNeuralExpressive) {
+                            com.piene.app.overlay.PieMenuGeometry.drawNeuralStyledPath(
+                                canvas = nc,
+                                path = wedgePath,
+                                fillPaint = fillPaint,
+                                strokePaint = strokePaint,
+                                cx = cx,
+                                cy = cy,
+                                innerR = wInner,
+                                outerR = wOuter,
+                                isActive = true,
+                                style = cust.colorStyle,
+                                isDark = isDarkSurface,
+                                alphaMul = 1f,
+                                phaseDeg = 0f,
+                                unitPx = unitPx,
+                                bevelEnabled = cust.bevelEnabled,
+                                shadowPercent = cust.shadowPercent,
+                                shadowSoftnessPercent = cust.shadowSoftnessPercent
+                            )
+                        } else {
+                            fillPaint.color = colors.active
+                            nc.drawPath(wedgePath, fillPaint)
+                            if (bevelPaint != null) nc.drawPath(wedgePath, bevelPaint)
+                        }
 
                         val wMidR = com.piene.app.overlay.PieMenuGeometry.centroidRadius(wInner, wOuter, 44f)
                         val wRad = Math.toRadians(270.0)
@@ -844,7 +888,6 @@ fun RingEditorBottomSheet(
                             ringIconKey = iconKey
                         )
 
-                        val isSolidMerged = config.look.activeTheme == com.piene.app.model.PieThemeId.SOLID
                         val fInner = 81.dp.toPx()
                         val fOuter = 118.dp.toPx()
                         val shown = items.take(7)
@@ -880,9 +923,31 @@ fun RingEditorBottomSheet(
                                     startEdgeCornerRadius = if (idx == 0) fanEdgeCorner else fanCorner,
                                     endEdgeCornerRadius = if (idx == shown.lastIndex) fanEdgeCorner else fanCorner
                                 )
-                                fillPaint.color = colors.idle
-                                nc.drawPath(tilePath, fillPaint)
-                                if (bevelPaint != null) nc.drawPath(tilePath, bevelPaint)
+                                if (isNeuralExpressive) {
+                                    com.piene.app.overlay.PieMenuGeometry.drawNeuralStyledPath(
+                                        canvas = nc,
+                                        path = tilePath,
+                                        fillPaint = fillPaint,
+                                        strokePaint = strokePaint,
+                                        cx = cx,
+                                        cy = cy,
+                                        innerR = fInner,
+                                        outerR = fOuter,
+                                        isActive = false,
+                                        style = cust.colorStyle,
+                                        isDark = isDarkSurface,
+                                        alphaMul = 1f,
+                                        phaseDeg = 0f,
+                                        unitPx = unitPx,
+                                        bevelEnabled = cust.bevelEnabled,
+                                        shadowPercent = cust.shadowPercent,
+                                        shadowSoftnessPercent = cust.shadowSoftnessPercent
+                                    )
+                                } else {
+                                    fillPaint.color = colors.idle
+                                    nc.drawPath(tilePath, fillPaint)
+                                    if (bevelPaint != null) nc.drawPath(tilePath, bevelPaint)
+                                }
                             }
                             val midR = com.piene.app.overlay.PieMenuGeometry.centroidRadius(fInner, fOuter, step)
                             val rad = Math.toRadians(cDeg.toDouble())

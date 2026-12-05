@@ -55,12 +55,16 @@ fun ReliabilityScreen(
     hasOverlayPermission: Boolean,
     hasAccessibilityPermission: Boolean,
     hasWriteSettings: Boolean,
+    hasNotificationAccess: Boolean,
+    hasCalendarAccess: Boolean,
     isIgnoringBatteryOpt: Boolean,
     sheveryStatus: SheveryStatus,
     onBack: () -> Unit,
     onRequestOverlayPermission: () -> Unit,
     onOpenAccessibilitySettings: () -> Unit,
     onRequestWriteSettings: () -> Unit,
+    onRequestNotificationAccess: () -> Unit,
+    onRequestCalendarAccess: () -> Unit,
     onRequestBatteryOpt: () -> Unit,
     onConnectRequestShevery: () -> Unit,
     onToggleHideFromRecents: (Boolean) -> Unit
@@ -194,46 +198,24 @@ fun ReliabilityScreen(
         }
 
         item {
-            val ctx = LocalContext.current
-            val notifGranted = remember(ctx) {
-                PieneNotificationListenerService.isConnected ||
-                    Settings.Secure.getString(ctx.contentResolver, "enabled_notification_listeners")
-                        ?.contains(ctx.packageName) == true
-            }
             ReliabilityCheckRow(
                 icon = PieneIcons.Disc,
                 title = "Notification access",
                 subtitle = "Powers Now Playing controls, Like button, artwork & wavy seek bar",
-                granted = notifGranted,
+                granted = hasNotificationAccess,
                 actionLabel = "Enable",
-                onClick = {
-                    runCatching {
-                        ctx.startActivity(
-                            Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)
-                                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                        )
-                    }
-                }
+                onClick = onRequestNotificationAccess
             )
         }
 
         item {
-            val ctx = LocalContext.current
-            var calGranted by remember {
-                mutableStateOf(
-                    ContextCompat.checkSelfPermission(ctx, Manifest.permission.READ_CALENDAR) == PackageManager.PERMISSION_GRANTED
-                )
-            }
-            val calLauncher = rememberLauncherForActivityResult(
-                ActivityResultContracts.RequestPermission()
-            ) { granted -> calGranted = granted }
             ReliabilityCheckRow(
                 icon = PieneIcons.Calendar,
                 title = "Calendar access",
                 subtitle = "Shows today's events & Directions in the Calendar radial module",
-                granted = calGranted,
+                granted = hasCalendarAccess,
                 actionLabel = "Allow",
-                onClick = { calLauncher.launch(Manifest.permission.READ_CALENDAR) }
+                onClick = onRequestCalendarAccess
             )
         }
     }

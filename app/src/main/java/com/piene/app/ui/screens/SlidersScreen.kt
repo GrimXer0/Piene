@@ -1,5 +1,10 @@
 package com.piene.app.ui.screens
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -40,6 +45,7 @@ import com.piene.app.ui.components.PiePreviewOrientation
 import com.piene.app.ui.components.PieneActionCardRow
 import com.piene.app.ui.components.PieneIconBadge
 import com.piene.app.ui.components.PieneIcons
+import com.piene.app.ui.components.PienePermissionBanner
 import com.piene.app.ui.components.PienePiePreviewCard
 import com.piene.app.ui.components.PieneSectionLabel
 import com.piene.app.ui.components.PieneSwitchCardRow
@@ -56,7 +62,9 @@ fun SlidersScreen(
     config: PieneConfig,
     onBack: () -> Unit,
     onUpdateSliders: (top: SliderKind, middle: SliderKind, bottom: SliderKind) -> Unit,
-    onToggleTapToSet: (Boolean) -> Unit
+    onToggleTapToSet: (Boolean) -> Unit,
+    needsBrightnessPermission: Boolean = false,
+    onRequestBrightnessPermission: () -> Unit = {}
 ) {
     var editingBand by remember { mutableStateOf<BandSlot?>(null) }
 
@@ -100,6 +108,23 @@ fun SlidersScreen(
                 orientation = PiePreviewOrientation.BOTTOM_EDGE,
                 height = 214.dp
             )
+        }
+
+        // Inline Brightness permission reminder when Brightness is configured without permission
+        item {
+            AnimatedVisibility(
+                visible = needsBrightnessPermission,
+                enter = fadeIn() + expandVertically(),
+                exit = fadeOut() + shrinkVertically()
+            ) {
+                PienePermissionBanner(
+                    icon = PieneIcons.Brightness,
+                    title = "Brightness needs permission",
+                    subtitle = "Allow Modify system settings so the brightness band can adjust your screen.",
+                    actionLabel = "Allow",
+                    onAction = onRequestBrightnessPermission
+                )
+            }
         }
 
         item {

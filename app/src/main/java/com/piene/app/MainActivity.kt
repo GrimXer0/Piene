@@ -3,6 +3,7 @@ package com.piene.app
 import android.Manifest
 import android.app.ActivityManager
 import android.app.NotificationManager
+import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
@@ -63,6 +64,9 @@ import com.piene.app.service.PieneNotificationListenerService
 import com.piene.app.service.PieneOverlayService
 import com.piene.app.ui.components.MainTab
 import com.piene.app.ui.components.PieneFloatingBottomBar
+import com.piene.app.ui.components.PienePermissionKind
+import com.piene.app.ui.components.PienePermissionPrompt
+import com.piene.app.ui.components.PienePermissionRationaleDialog
 import com.piene.app.ui.screens.HandleScreen
 import com.piene.app.ui.screens.HomeScreen
 import com.piene.app.ui.screens.LookScreen
@@ -79,10 +83,13 @@ import com.piene.app.ui.theme.PieneTheme
 
 class MainActivity : ComponentActivity() {
 
+    private var incomingPermissionPromptKey by mutableStateOf<String?>(null)
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         SheveryBridge.connectFast(this)
+        handleIncomingIntent(intent)
 
         setContent {
             val repo = remember { PieneApplication.get(this).repository }
@@ -93,14 +100,45 @@ class MainActivity : ComponentActivity() {
                 dynamicTheme = config.settings.dynamicTheme,
                 seedIndex = config.settings.seedIndex
             ) {
-                PieneAppRoot()
+                PieneAppRoot(
+                    incomingPermissionKey = incomingPermissionPromptKey,
+                    onConsumeIncomingPermissionKey = { incomingPermissionPromptKey = null }
+                )
             }
         }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleIncomingIntent(intent)
+    }
+
+    private fun handleIncomingIntent(intent: Intent?) {
+        val key = intent?.getStringExtra(EXTRA_PROMPT_PERMISSION)
+        if (!key.isNullOrBlank()) {
+            incomingPermissionPromptKey = key
+            intent.removeExtra(EXTRA_PROMPT_PERMISSION)
+        }
+    }
+
+    companion object {
+        const val EXTRA_PROMPT_PERMISSION = "com.piene.app.EXTRA_PROMPT_PERMISSION"
+        const val PROMPT_WRITE_SETTINGS = "write_settings"
+
+        fun createPermissionPromptIntent(context: Context, key: String): Intent =
+            Intent(context, MainActivity::class.java).apply {
+                putExtra(EXTRA_PROMPT_PERMISSION, key)
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+            }
     }
 }
 
 @Composable
-private fun PieneAppRoot() {
+private fun PieneAppRoot(
+    incomingPermissionKey: String? = null,
+    onConsumeIncomingPermissionKey: () -> Unit = {}
+) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
     val repo = remember { PieneApplication.get(context).repository }
@@ -157,7 +195,21 @@ private fun PieneAppRoot() {
     var hasOverlay by remember { mutableStateOf(Settings.canDrawOverlays(context)) }
     var hasAccessibility by remember { mutableStateOf(PieneAccessibilityService.isRunning()) }
     var hasWriteSettings by remember { mutableStateOf(Settings.System.canWrite(context)) }
+    var hasNotificationAccess by remember { mutableStateOf(PieneNotificationListenerService.isEnabled(context)) }
+    var hasCalendarAccess by remember {
+        mutableStateOf(
+            ContextCompat.checkSelfPermission(context, Manifest.permission.READ_CALENDAR) ==
+                PackageManager.PERMISSION_GRANTED
+        )
+    }
+    var hasDndAccess by remember {
+        mutableStateOf(
+            context.getSystemService(NotificationManager::class.java)?.isNotificationPolicyAccessGranted == true
+        )
+    }
     var ignoringBatteryOpt by remember { mutableStateOf(isBatteryOptIgnored(context)) }
+    var pendingPermissionPrompt by remember { mutableStateOf<PienePermissionPrompt?>(null) }
+    var homeBannerDismissed by remember { mutableStateOf(false) }
 
     // Notification permission launcher on Android 13+
     val notifPermLauncher = rememberLauncherForActivityResult(
@@ -206,6 +258,10 @@ private fun PieneAppRoot() {
         hasOverlay = Settings.canDrawOverlays(context)
         hasAccessibility = PieneAccessibilityService.isRunning()
         hasWriteSettings = Settings.System.canWrite(context)
+        hasNotificationAccess = PieneNotificationListenerService.isEnabled(context)
+        hasCalendarAccess = ContextCompat.checkSelfPermission(context, Manifest.permission.READ_CALENDAR) ==
+            PackageManager.PERMISSION_GRANTED
+        hasDndAccess = context.getSystemService(NotificationManager::class.java)?.isNotificationPolicyAccessGranted == true
         ignoringBatteryOpt = isBatteryOptIgnored(context)
         SheveryBridge.connectFast(context)
         PieneOverlayService.syncWithConfig(context, repo.config.value)
@@ -229,7 +285,7 @@ private fun PieneAppRoot() {
         }
     }
 
-    fun requestWriteSettings() {
+    fun launchWriteSettingsIntent() {
         val intent = Intent(
             Settings.ACTION_MANAGE_WRITE_SETTINGS,
             Uri.parse("package:${context.packageName}")
@@ -237,39 +293,59 @@ private fun PieneAppRoot() {
         runCatching { context.startActivity(intent) }
     }
 
+    fun launchNotificationListenerSettings() {
+        runCatching {
+            context.startActivity(
+                Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            )
+        }
+    }
+
+    fun launchDndPolicySettings() {
+        runCatching {
+            context.startActivity(
+                Intent(Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            )
+        }
+    }
+
     // Runtime Calendar permission launcher for Calendar module
     val calendarPermLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission()
-    ) { _ -> }
+    ) { granted ->
+        hasCalendarAccess = granted
+    }
 
-    // Track permissions already auto-prompted this session so we never spam dialogs
-    val autoPromptedPerms = remember { mutableSetOf<String>() }
+    fun promptPermission(kind: PienePermissionKind, featureName: String? = null) {
+        pendingPermissionPrompt = PienePermissionPrompt(kind = kind, featureName = featureName)
+    }
 
-    fun ensurePermissionForSlice(slice: PieSliceItem, forcePrompt: Boolean = false): Boolean {
+    // Handle just-in-time permission prompts routed from the live pie overlay (e.g. dragging Brightness)
+    LaunchedEffect(incomingPermissionKey) {
+        if (incomingPermissionKey == MainActivity.PROMPT_WRITE_SETTINGS) {
+            onConsumeIncomingPermissionKey()
+            if (!Settings.System.canWrite(context) && !sheveryStatus.isReady) {
+                promptPermission(PienePermissionKind.WRITE_SETTINGS, "Brightness slider")
+            }
+        }
+    }
+
+    fun ensurePermissionForSlice(slice: PieSliceItem): Boolean {
         val kind = slice.kind
         if (kind == SliceKind.MODULE && slice.module == ModuleType.CALENDAR) {
-            val granted = ContextCompat.checkSelfPermission(context, Manifest.permission.READ_CALENDAR) ==
-                PackageManager.PERMISSION_GRANTED
-            if (!granted && (forcePrompt || autoPromptedPerms.add("calendar"))) {
-                calendarPermLauncher.launch(Manifest.permission.READ_CALENDAR)
+            if (!hasCalendarAccess) {
+                promptPermission(PienePermissionKind.CALENDAR, "Calendar")
                 return true
             }
         }
         if (kind == SliceKind.MODULE && slice.module == ModuleType.NOW_PLAYING) {
-            if (!PieneNotificationListenerService.isEnabled(context) &&
-                (forcePrompt || autoPromptedPerms.add("notif_listener"))
-            ) {
-                Toast.makeText(context, "Enable Notification access for Now playing", Toast.LENGTH_LONG).show()
-                runCatching {
-                    context.startActivity(
-                        Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                    )
-                }
+            if (!hasNotificationAccess) {
+                promptPermission(PienePermissionKind.NOTIFICATION_LISTENER, "Now playing")
                 return true
             }
         }
         if (kind == SliceKind.MODULE && slice.module == ModuleType.MODES) {
-            if (!sheveryStatus.isReady && (forcePrompt || autoPromptedPerms.add("shevery"))) {
+            if (!sheveryStatus.isReady) {
                 SheveryBridge.requestPermission(context)
                 return true
             }
@@ -278,28 +354,15 @@ private fun PieneAppRoot() {
         if (act != null) {
             val needsWrite = act == BuiltInAction.ADAPTIVE_BRIGHTNESS ||
                 act == BuiltInAction.SCREEN_TIMEOUT
-            if (needsWrite && !Settings.System.canWrite(context) && !sheveryStatus.isReady &&
-                (forcePrompt || autoPromptedPerms.add("write_settings"))
-            ) {
-                Toast.makeText(context, "Allow Modify system settings for ${act.title}", Toast.LENGTH_LONG).show()
-                requestWriteSettings()
+            if (needsWrite && !hasWriteSettings && !sheveryStatus.isReady) {
+                promptPermission(PienePermissionKind.WRITE_SETTINGS, act.title)
                 return true
             }
-            if (act == BuiltInAction.DND) {
-                val nm = context.getSystemService(NotificationManager::class.java)
-                if (nm != null && !nm.isNotificationPolicyAccessGranted &&
-                    (forcePrompt || autoPromptedPerms.add("dnd_policy"))
-                ) {
-                    Toast.makeText(context, "Allow Do Not Disturb access for Piene", Toast.LENGTH_LONG).show()
-                    runCatching {
-                        context.startActivity(
-                            Intent(Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                        )
-                    }
-                    return true
-                }
+            if (act == BuiltInAction.DND && !hasDndAccess) {
+                promptPermission(PienePermissionKind.DND_POLICY, act.title)
+                return true
             }
-            if (act.needsShevery && !sheveryStatus.isReady && (forcePrompt || autoPromptedPerms.add("shevery"))) {
+            if (act.needsShevery && !sheveryStatus.isReady) {
                 SheveryBridge.requestPermission(context)
                 return true
             }
@@ -307,27 +370,17 @@ private fun PieneAppRoot() {
         return false
     }
 
-    fun ensurePermissionForSlider(kind: SliderKind, forcePrompt: Boolean = false): Boolean {
+    fun ensurePermissionForSlider(kind: SliderKind): Boolean {
         when (kind) {
             SliderKind.BRIGHTNESS -> {
-                if (!Settings.System.canWrite(context) && !sheveryStatus.isReady &&
-                    (forcePrompt || autoPromptedPerms.add("write_settings"))
-                ) {
-                    Toast.makeText(context, "Allow Modify system settings for Brightness slider", Toast.LENGTH_LONG).show()
-                    requestWriteSettings()
+                if (!hasWriteSettings && !sheveryStatus.isReady) {
+                    promptPermission(PienePermissionKind.WRITE_SETTINGS, "Brightness slider")
                     return true
                 }
             }
             SliderKind.MEDIA_SEEK -> {
-                if (!PieneNotificationListenerService.isEnabled(context) &&
-                    (forcePrompt || autoPromptedPerms.add("notif_listener"))
-                ) {
-                    Toast.makeText(context, "Enable Notification access for Media seek slider", Toast.LENGTH_LONG).show()
-                    runCatching {
-                        context.startActivity(
-                            Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                        )
-                    }
+                if (!hasNotificationAccess) {
+                    promptPermission(PienePermissionKind.NOTIFICATION_LISTENER, "Media seek slider")
                     return true
                 }
             }
@@ -336,13 +389,45 @@ private fun PieneAppRoot() {
         return false
     }
 
-    // Automatically check & prompt missing permissions for tiles/sliders already in the pie (one at a time)
-    LaunchedEffect(config.slices, config.topSlider, config.middleSlider, config.bottomSlider) {
-        for (s in config.slices) {
-            if (ensurePermissionForSlice(s, forcePrompt = false)) return@LaunchedEffect
-        }
-        for (sl in listOf(config.topSlider, config.middleSlider, config.bottomSlider)) {
-            if (ensurePermissionForSlider(sl, forcePrompt = false)) return@LaunchedEffect
+    val hasBrightnessSlider = config.topSlider == SliderKind.BRIGHTNESS ||
+        config.middleSlider == SliderKind.BRIGHTNESS ||
+        config.bottomSlider == SliderKind.BRIGHTNESS
+    val needsBrightnessWriteSettings = hasBrightnessSlider && !hasWriteSettings && !sheveryStatus.isReady
+
+    // Passive, non-intrusive missing permission summary for Home banner (never auto-opens Settings!)
+    val homeMissingPrompt: PienePermissionPrompt? = remember(
+        config.slices,
+        config.topSlider,
+        config.middleSlider,
+        config.bottomSlider,
+        hasWriteSettings,
+        hasNotificationAccess,
+        hasCalendarAccess,
+        hasDndAccess,
+        sheveryStatus.isReady
+    ) {
+        when {
+            needsBrightnessWriteSettings ->
+                PienePermissionPrompt(PienePermissionKind.WRITE_SETTINGS, "Brightness slider")
+            (config.topSlider == SliderKind.MEDIA_SEEK ||
+                config.middleSlider == SliderKind.MEDIA_SEEK ||
+                config.bottomSlider == SliderKind.MEDIA_SEEK) && !hasNotificationAccess ->
+                PienePermissionPrompt(PienePermissionKind.NOTIFICATION_LISTENER, "Media seek slider")
+            config.slices.any { it.kind == SliceKind.MODULE && it.module == ModuleType.NOW_PLAYING } && !hasNotificationAccess ->
+                PienePermissionPrompt(PienePermissionKind.NOTIFICATION_LISTENER, "Now playing")
+            config.slices.any { it.kind == SliceKind.MODULE && it.module == ModuleType.CALENDAR } && !hasCalendarAccess ->
+                PienePermissionPrompt(PienePermissionKind.CALENDAR, "Calendar")
+            config.slices.any { it.action == BuiltInAction.DND } && !hasDndAccess ->
+                PienePermissionPrompt(PienePermissionKind.DND_POLICY, "Do Not Disturb")
+            config.slices.firstOrNull {
+                it.action == BuiltInAction.ADAPTIVE_BRIGHTNESS || it.action == BuiltInAction.SCREEN_TIMEOUT
+            } != null && !hasWriteSettings && !sheveryStatus.isReady -> {
+                val title = config.slices.first {
+                    it.action == BuiltInAction.ADAPTIVE_BRIGHTNESS || it.action == BuiltInAction.SCREEN_TIMEOUT
+                }.action?.title ?: "System setting"
+                PienePermissionPrompt(PienePermissionKind.WRITE_SETTINGS, title)
+            }
+            else -> null
         }
     }
 
@@ -417,7 +502,10 @@ private fun PieneAppRoot() {
             "practice" -> {
                 PracticeOverlayScreen(
                     config = config,
-                    onClose = { showPractice = false }
+                    onClose = { showPractice = false },
+                    onBrightnessPermissionNeeded = {
+                        promptPermission(PienePermissionKind.WRITE_SETTINGS, "Brightness slider")
+                    }
                 )
             }
 
@@ -467,12 +555,16 @@ private fun PieneAppRoot() {
                             onUpdateSliders = { top, middle, bottom ->
                                 val prev = config
                                 repo.update { it.copy(topSlider = top, middleSlider = middle, bottomSlider = bottom) }
-                                if (top != prev.topSlider) ensurePermissionForSlider(top, forcePrompt = true)
-                                if (middle != prev.middleSlider) ensurePermissionForSlider(middle, forcePrompt = true)
-                                if (bottom != prev.bottomSlider) ensurePermissionForSlider(bottom, forcePrompt = true)
+                                if (top != prev.topSlider) ensurePermissionForSlider(top)
+                                if (middle != prev.middleSlider) ensurePermissionForSlider(middle)
+                                if (bottom != prev.bottomSlider) ensurePermissionForSlider(bottom)
                             },
                             onToggleTapToSet = { enabled ->
                                 repo.update { it.copy(sliderTapToSet = enabled) }
+                            },
+                            needsBrightnessPermission = needsBrightnessWriteSettings,
+                            onRequestBrightnessPermission = {
+                                promptPermission(PienePermissionKind.WRITE_SETTINGS, "Brightness slider")
                             }
                         )
                     }
@@ -542,12 +634,22 @@ private fun PieneAppRoot() {
                             hasOverlayPermission = hasOverlay,
                             hasAccessibilityPermission = hasAccessibility,
                             hasWriteSettings = hasWriteSettings,
+                            hasNotificationAccess = hasNotificationAccess,
+                            hasCalendarAccess = hasCalendarAccess,
                             isIgnoringBatteryOpt = ignoringBatteryOpt,
                             sheveryStatus = sheveryStatus,
                             onBack = { showReliabilityScreen = false },
-                            onRequestOverlayPermission = ::openAccessibilitySettings,
-                            onOpenAccessibilitySettings = ::openAccessibilitySettings,
-                            onRequestWriteSettings = ::requestWriteSettings,
+                            onRequestOverlayPermission = { promptPermission(PienePermissionKind.ACCESSIBILITY) },
+                            onOpenAccessibilitySettings = { promptPermission(PienePermissionKind.ACCESSIBILITY) },
+                            onRequestWriteSettings = {
+                                promptPermission(PienePermissionKind.WRITE_SETTINGS, "Brightness slider")
+                            },
+                            onRequestNotificationAccess = {
+                                promptPermission(PienePermissionKind.NOTIFICATION_LISTENER, "Now playing")
+                            },
+                            onRequestCalendarAccess = {
+                                promptPermission(PienePermissionKind.CALENDAR, "Calendar")
+                            },
                             onRequestBatteryOpt = ::requestBatteryOptimization,
                             onConnectRequestShevery = ::connectAndRequestShevery,
                             onToggleHideFromRecents = { hide ->
@@ -594,12 +696,15 @@ private fun PieneAppRoot() {
                     onToggleEnabled = { on ->
                         repo.update { it.copy(enabled = on, paused = false) }
                     },
-                    onRequestOverlayPermission = ::openAccessibilitySettings,
+                    onRequestOverlayPermission = { promptPermission(PienePermissionKind.ACCESSIBILITY) },
                     onOpenReliability = { showReliabilityScreen = true },
                     onOpenPractice = { showPractice = true },
                     onNavigateTab = ::navigateToTab,
                     onOpenSliders = { showSlidersScreen = true },
-                    onOpenRings = { showRingsScreen = true }
+                    onOpenRings = { showRingsScreen = true },
+                    missingPermissionPrompt = if (homeBannerDismissed) null else homeMissingPrompt,
+                    onPromptPermission = { pendingPermissionPrompt = it },
+                    onDismissPermissionBanner = { homeBannerDismissed = true }
                 )
 
                 MainTab.SLICES -> SlicesScreen(
@@ -609,12 +714,12 @@ private fun PieneAppRoot() {
                     onConsumeInitialSheet = { sliceSheetRequest = null },
                     onAddSlice = { slice ->
                         repo.addSlice(slice)
-                        ensurePermissionForSlice(slice, forcePrompt = true)
+                        ensurePermissionForSlice(slice)
                     },
                     onRemoveSlice = { repo.removeSlice(it) },
                     onReplaceSlice = { id, replacement ->
                         repo.replaceSlice(id, replacement)
-                        ensurePermissionForSlice(replacement, forcePrompt = true)
+                        ensurePermissionForSlice(replacement)
                     },
                     onSetSliceHold = { id, hold -> repo.setSliceHold(id, hold) },
                     onMoveSlice = { from, to -> repo.moveSlice(from, to) },
@@ -676,6 +781,24 @@ private fun PieneAppRoot() {
                 }
             }
         }
+    }
+
+    // Unified informative rationale popup shown before opening any Android Settings or system permission prompt
+    pendingPermissionPrompt?.let { prompt ->
+        PienePermissionRationaleDialog(
+            prompt = prompt,
+            onDismiss = { pendingPermissionPrompt = null },
+            onConfirm = {
+                pendingPermissionPrompt = null
+                when (prompt.kind) {
+                    PienePermissionKind.WRITE_SETTINGS -> launchWriteSettingsIntent()
+                    PienePermissionKind.NOTIFICATION_LISTENER -> launchNotificationListenerSettings()
+                    PienePermissionKind.CALENDAR -> calendarPermLauncher.launch(Manifest.permission.READ_CALENDAR)
+                    PienePermissionKind.DND_POLICY -> launchDndPolicySettings()
+                    PienePermissionKind.ACCESSIBILITY -> openAccessibilitySettings()
+                }
+            }
+        )
     }
 }
 

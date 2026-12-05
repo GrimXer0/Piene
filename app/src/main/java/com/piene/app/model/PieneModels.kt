@@ -202,7 +202,8 @@ enum class SliderKind(val label: String) {
 @Serializable
 enum class PieThemeId(val label: String) {
     EXPRESSIVE("Expressive"),
-    SOLID("Solid")
+    SOLID("Solid"),
+    NEURAL_EXPRESSIVE("Neural Expressive")
 }
 
 @Serializable
@@ -287,6 +288,19 @@ data class LookConfig(
         motionSpeedPercent = 100,
         motionStyle = PieMotionStyle.FAN
     ),
+    val neuralExpressive: ThemeCustomization = ThemeCustomization(
+        colorStyle = PieColorStyle.TONAL,
+        holePercent = 43,
+        sliceGapDp = 5,
+        cornerRadiusDp = 22,
+        shadowPercent = 30,
+        shadowSoftnessPercent = 72,
+        bevelEnabled = true,
+        dimPercent = 12,
+        iconSizeDp = 26,
+        motionSpeedPercent = 100,
+        motionStyle = PieMotionStyle.RIPPLE
+    ),
     val pieSizeDp: Int = 170,
     val fillTheEdge: Boolean = true,
     val centerMode: PieCenterMode = PieCenterMode.CLOCK,
@@ -296,11 +310,13 @@ data class LookConfig(
     fun currentCustomization(): ThemeCustomization = when (activeTheme) {
         PieThemeId.EXPRESSIVE -> expressive
         PieThemeId.SOLID -> solid
+        PieThemeId.NEURAL_EXPRESSIVE -> neuralExpressive
     }
 
     fun withCurrentCustomization(updated: ThemeCustomization): LookConfig = when (activeTheme) {
         PieThemeId.EXPRESSIVE -> copy(expressive = updated)
         PieThemeId.SOLID -> copy(solid = updated)
+        PieThemeId.NEURAL_EXPRESSIVE -> copy(neuralExpressive = updated)
     }
 
     fun resetActiveTheme(): LookConfig {
@@ -308,6 +324,7 @@ data class LookConfig(
         return when (activeTheme) {
             PieThemeId.EXPRESSIVE -> copy(expressive = defaults.expressive)
             PieThemeId.SOLID -> copy(solid = defaults.solid)
+            PieThemeId.NEURAL_EXPRESSIVE -> copy(neuralExpressive = defaults.neuralExpressive)
         }
     }
 }
