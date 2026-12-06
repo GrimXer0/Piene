@@ -23,6 +23,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -42,12 +43,15 @@ import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.piene.app.model.HandleColorMode
 import com.piene.app.model.HandleConfig
 import com.piene.app.model.HandleShape
 import com.piene.app.model.PieneConfig
+import com.piene.app.ui.components.PieneColorPickerDialog
 import com.piene.app.ui.components.PieneExpressiveSlider
 import com.piene.app.ui.components.PieneIconBadge
 import com.piene.app.ui.components.PieneIcons
@@ -68,6 +72,7 @@ fun HandleScreen(
 ) {
     val h = config.handle
     var editingRightSide by remember { mutableStateOf(false) }
+    var showColorPicker by remember { mutableStateOf(false) }
 
     val activeLen = if (!h.sameOnBothSides && editingRightSide) h.rightLengthDp else h.lengthDp
     val activeThick = if (!h.sameOnBothSides && editingRightSide) h.rightThicknessDp else h.thicknessDp
@@ -291,8 +296,22 @@ fun HandleScreen(
             }
         }
 
-        // Color selector (matching Screenshot 3)
+        // Color selector (Theme / Accent / Contrast + icon-only '+' custom color picker trigger)
         item {
+            val isCustomColor = h.colorMode == HandleColorMode.CUSTOM
+            val customColor = Color(h.customColorArgb)
+            val wellColor = lerp(MaterialTheme.colorScheme.surfaceContainer, Color.Black, 0.10f)
+            val plusBg by animateColorAsState(
+                targetValue = if (isCustomColor) customColor else wellColor,
+                animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
+                label = "customColorPlusBg"
+            )
+            val plusTint = if (isCustomColor) {
+                if (customColor.luminance() > 0.45f) Color(0xFF1A1412) else Color.White
+            } else {
+                MaterialTheme.colorScheme.onSurfaceVariant
+            }
+
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -302,45 +321,47 @@ fun HandleScreen(
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 Text("Color", style = MaterialTheme.typography.titleMedium)
-                PieneSegmentedPills(
-                    options = listOf(
-                        PieneOption(HandleColorMode.THEME, PieneIcons.Palette, "Theme", "Follows the app theme"),
-                        PieneOption(HandleColorMode.ACCENT, PieneIcons.Sparkles, "Accent", "A standard accent color"),
-                        PieneOption(HandleColorMode.CONTRAST, PieneIcons.Layers, "Contrast", "Always reads well"),
-                        PieneOption(HandleColorMode.CUSTOM, PieneIcons.Edit, "Custom", "Pick your own color")
-                    ),
-                    selected = h.colorMode,
-                    onSelect = { mode -> onUpdateHandle { it.copy(colorMode = mode) } },
-                    layout = PienePillLayout.HORIZONTAL
-                )
-
-                if (h.colorMode == HandleColorMode.CUSTOM) {
-                    val customSwatches = listOf(
-                        0xFFF4B8A0L,
-                        0xFFFFFFFFL,
-                        0xFF90CAF9L,
-                        0xFFA5D6A7L,
-                        0xFFFFCC80L,
-                        0xFFCE93D8L
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    PieneSegmentedPills(
+                        options = listOf(
+                            PieneOption(HandleColorMode.THEME, PieneIcons.Palette, "Theme", "Follows the app theme"),
+                            PieneOption(HandleColorMode.ACCENT, PieneIcons.Sparkles, "Accent", "A standard accent color"),
+                            PieneOption(HandleColorMode.CONTRAST, PieneIcons.Layers, "Contrast", "Always reads well")
+                        ),
+                        selected = h.colorMode.takeIf { it != HandleColorMode.CUSTOM },
+                        onSelect = { mode -> onUpdateHandle { it.copy(colorMode = mode) } },
+                        layout = PienePillLayout.HORIZONTAL,
+                        modifier = Modifier.weight(1f)
                     )
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+
+                    Box(
+                        modifier = Modifier
+                            .size(48.dp)
+                            .pieneBounceClickable(pressedScale = 0.94f) { showColorPicker = true }
+                            .testTag("handle_custom_color_button"),
+                        contentAlignment = Alignment.Center
                     ) {
-                        customSwatches.forEach { argb ->
-                            val isChosen = h.customColorArgb == argb
-                            Box(
-                                modifier = Modifier
-                                    .size(34.dp)
-                                    .clip(CircleShape)
-                                    .background(Color(argb))
-                                    .border(
-                                        width = if (isChosen) 2.5.dp else 1.dp,
-                                        color = if (isChosen) MaterialTheme.colorScheme.primary
-                                        else MaterialTheme.colorScheme.outlineVariant,
-                                        shape = CircleShape
-                                    )
-                                    .clickable { onUpdateHandle { it.copy(customColorArgb = argb) } }
+                        Box(
+                            modifier = Modifier
+                                .size(40.dp)
+                                .clip(CircleShape)
+                                .background(plusBg)
+                                .border(
+                                    width = if (isCustomColor) 2.dp else 0.dp,
+                                    color = if (isCustomColor) MaterialTheme.colorScheme.primary else Color.Transparent,
+                                    shape = CircleShape
+                                ),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = PieneIcons.Add,
+                                contentDescription = "Pick custom color",
+                                tint = plusTint,
+                                modifier = Modifier.size(20.dp)
                             )
                         }
                     }
@@ -373,6 +394,23 @@ fun HandleScreen(
                 onCheckedChange = { checked -> onUpdateHandle { it.copy(stayAboveKeyboard = checked) } }
             )
         }
+    }
+
+    if (showColorPicker) {
+        PieneColorPickerDialog(
+            initialColorArgb = h.customColorArgb,
+            title = "Handle color",
+            onDismiss = { showColorPicker = false },
+            onConfirm = { pickedArgb ->
+                onUpdateHandle {
+                    it.copy(
+                        colorMode = HandleColorMode.CUSTOM,
+                        customColorArgb = pickedArgb
+                    )
+                }
+                showColorPicker = false
+            }
+        )
     }
 }
 
