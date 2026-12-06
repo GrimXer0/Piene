@@ -25,8 +25,11 @@ object PieMenuGeometry {
     data class PieResolvedColors(
         val idle: Int,
         val active: Int,
+        val toggled: Int,
+        val toggledBorder: Int,
         val onIdle: Int,
-        val onActive: Int
+        val onActive: Int,
+        val onToggled: Int
     )
 
     fun isDarkSurface(surfaceColor: Int): Boolean =
@@ -45,15 +48,20 @@ object PieMenuGeometry {
         val isDark = isDarkSurface(surfaceColor)
         val baseIdle: Int
         val baseActive: Int
+        val baseToggled: Int
         val baseOnIdle: Int
         val baseOnActive: Int
+        val baseOnToggled: Int
 
         when (style) {
             PieColorStyle.TONAL -> {
                 baseIdle = surfaceColor
                 baseActive = accentColor
+                baseToggled = ColorUtils.blendARGB(baseIdle, baseActive, if (isDark) 0.30f else 0.26f)
                 baseOnIdle = onSurfaceColor
                 baseOnActive = onAccentColor
+                val tinted = ColorUtils.blendARGB(baseOnIdle, baseActive, 0.28f)
+                baseOnToggled = if (ColorUtils.calculateContrast(tinted, baseToggled) >= 4.5) tinted else baseOnIdle
             }
             PieColorStyle.VIBRANT -> {
                 baseIdle = ColorUtils.blendARGB(surfaceColor, accentColor, if (isDark) 0.24f else 0.18f)
@@ -62,24 +70,33 @@ object PieMenuGeometry {
                 hsv[1] = (hsv[1] * 1.32f + 0.10f).coerceIn(0f, 1f)
                 hsv[2] = if (isDark) (hsv[2] * 1.06f).coerceIn(0f, 1f) else (hsv[2] * 0.94f).coerceIn(0f, 1f)
                 baseActive = Color.HSVToColor(hsv)
+                baseToggled = ColorUtils.blendARGB(baseIdle, baseActive, if (isDark) 0.34f else 0.30f)
                 baseOnIdle = onSurfaceColor
                 baseOnActive = if (ColorUtils.calculateLuminance(baseActive) > 0.45) {
                     Color.argb(255, 22, 16, 14)
                 } else {
                     Color.WHITE
                 }
+                val tinted = ColorUtils.blendARGB(baseOnIdle, baseActive, 0.28f)
+                baseOnToggled = if (ColorUtils.calculateContrast(tinted, baseToggled) >= 4.5) tinted else {
+                    if (ColorUtils.calculateLuminance(baseToggled) > 0.45) Color.argb(255, 22, 16, 14) else Color.WHITE
+                }
             }
             PieColorStyle.MONOCHROME -> {
                 if (isDark) {
                     baseIdle = Color.argb(255, 42, 42, 45)
                     baseActive = Color.WHITE
+                    baseToggled = ColorUtils.blendARGB(baseIdle, baseActive, 0.28f)
                     baseOnIdle = Color.argb(255, 240, 240, 244)
                     baseOnActive = Color.argb(255, 20, 20, 22)
+                    baseOnToggled = Color.WHITE
                 } else {
                     baseIdle = Color.argb(255, 228, 228, 232)
                     baseActive = Color.argb(255, 28, 28, 30)
+                    baseToggled = ColorUtils.blendARGB(baseIdle, baseActive, 0.24f)
                     baseOnIdle = Color.argb(255, 28, 28, 30)
                     baseOnActive = Color.WHITE
+                    baseOnToggled = Color.argb(255, 20, 20, 22)
                 }
             }
         }
@@ -87,8 +104,11 @@ object PieMenuGeometry {
         return PieResolvedColors(
             idle = withAlpha(baseIdle, idleAlphaMul),
             active = withAlpha(baseActive, activeAlphaMul),
+            toggled = withAlpha(baseToggled, idleAlphaMul),
+            toggledBorder = withAlpha(baseActive, idleAlphaMul * 0.42f),
             onIdle = withAlpha(baseOnIdle, idleAlphaMul),
-            onActive = withAlpha(baseOnActive, activeAlphaMul)
+            onActive = withAlpha(baseOnActive, activeAlphaMul),
+            onToggled = withAlpha(baseOnToggled, idleAlphaMul)
         )
     }
 

@@ -5,12 +5,15 @@ import android.app.NotificationManager
 import android.content.Context
 import android.content.Intent
 import android.content.pm.LauncherApps
+import android.content.res.Configuration
 import android.hardware.camera2.CameraCharacteristics
 import android.hardware.camera2.CameraManager
+import android.location.LocationManager
 import android.media.AudioManager
 import android.media.session.MediaSessionManager
 import android.net.Uri
 import android.os.Build
+import android.os.PowerManager
 import android.os.Process
 import android.os.SystemClock
 import android.provider.AlarmClock
@@ -19,10 +22,12 @@ import android.view.KeyEvent
 import android.view.inputmethod.InputMethodManager
 import android.widget.Toast
 import com.piene.app.model.BuiltInAction
+import com.piene.app.model.ModuleType
 import com.piene.app.model.PieSliceItem
 import com.piene.app.model.SliceKind
 import com.piene.app.model.SliderKind
 import com.piene.app.service.PieneAccessibilityService
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -32,9 +37,117 @@ import kotlinx.coroutines.withContext
 object ActionExecutor {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 
+    private val torchCallbackRegistered = AtomicBoolean(false)
+
     @Volatile
     var isFlashlightOn: Boolean = false
         private set
+
+    fun ensureTorchCallback(context: Context) {
+        if (!torchCallbackRegistered.compareAndSet(false, true)) return
+        val appCtx = context.applicationContext
+        val cm = appCtx.getSystemService(Context.CAMERA_SERVICE) as? CameraManager ?: return
+        runCatching {
+            cm.registerTorchCallback(
+                object : CameraManager.TorchCallback() {
+                    override fun onTorchModeChanged(cameraId: String, enabled: Boolean) {
+                        isFlashlightOn = enabled
+                    }
+                },
+                null
+            )
+        }.onFailure {
+            torchCallbackRegistered.set(false)
+        }
+    }
+
+    fun isSliceActive(context: Context, slice: PieSliceItem): Boolean = when (slice.kind) {
+        SliceKind.ACTION -> slice.action?.let { isActionActive(context, it) } ?: false
+        SliceKind.MODULE -> when (slice.module) {
+            ModuleType.MODES -> isAnyModeOrDndActive(context)
+            ModuleType.NOW_PLAYING -> runCatching {
+                val am = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+                am?.isMusicActive == true
+            }.getOrDefault(false)
+            else -> false
+        }
+        else -> false
+    }
+
+    private fun isAnyModeOrDndActive(context: Context): Boolean = runCatching {
+        val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
+        nm != null && nm.currentInterruptionFilter != NotificationManager.INTERRUPTION_FILTER_ALL
+    }.getOrDefault(false)
+
+    fun isActionActive(context: Context, action: BuiltInAction): Boolean {
+        val cr = context.contentResolver
+        return runCatching {
+            when (action) {
+                BuiltInAction.FLASHLIGHT -> {
+                    ensureTorchCallback(context)
+                    isFlashlightOn
+                }
+                BuiltInAction.DND -> isAnyModeOrDndActive(context)
+                BuiltInAction.ROTATE_TOGGLE ->
+                    Settings.System.getInt(cr, Settings.System.ACCELEROMETER_ROTATION, 0) == 1
+                BuiltInAction.ADAPTIVE_BRIGHTNESS ->
+                    Settings.System.getInt(
+                        cr,
+                        Settings.System.SCREEN_BRIGHTNESS_MODE,
+                        Settings.System.SCREEN_BRIGHTNESS_MODE_MANUAL
+                    ) == Settings.System.SCREEN_BRIGHTNESS_MODE_AUTOMATIC
+                BuiltInAction.MEDIA_MUTE -> {
+                    val am = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+                    am != null && (am.isStreamMute(AudioManager.STREAM_MUSIC) || am.getStreamVolume(AudioManager.STREAM_MUSIC) == 0)
+                }
+                BuiltInAction.NIGHT_LIGHT ->
+                    Settings.Secure.getInt(cr, "night_display_activated", 0) == 1
+                BuiltInAction.EXTRA_DIM ->
+                    Settings.Secure.getInt(cr, "reduce_bright_colors_activated", 0) == 1
+                BuiltInAction.COLOR_INVERSION ->
+                    Settings.Secure.getInt(cr, Settings.Secure.ACCESSIBILITY_DISPLAY_INVERSION_ENABLED, 0) == 1
+                BuiltInAction.GRAYSCALE ->
+                    Settings.Secure.getInt(cr, "accessibility_display_daltonizer_enabled", 0) == 1
+                BuiltInAction.WIFI_TOGGLE ->
+                    Settings.Global.getInt(cr, Settings.Global.WIFI_ON, 0) != 0
+                BuiltInAction.BLUETOOTH_TOGGLE ->
+                    Settings.Global.getInt(cr, Settings.Global.BLUETOOTH_ON, 0) != 0
+                BuiltInAction.MOBILE_DATA_TOGGLE ->
+                    Settings.Global.getInt(cr, "mobile_data", 0) != 0
+                BuiltInAction.DARK_THEME_TOGGLE ->
+                    (context.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
+                BuiltInAction.BATTERY_SAVER_TOGGLE -> {
+                    val pm = context.getSystemService(Context.POWER_SERVICE) as? PowerManager
+                    pm?.isPowerSaveMode == true
+                }
+                BuiltInAction.LOCATION_TOGGLE -> {
+                    val lm = context.getSystemService(Context.LOCATION_SERVICE) as? LocationManager
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                        lm?.isLocationEnabled == true
+                    } else {
+                        Settings.Secure.getInt(cr, Settings.Secure.LOCATION_MODE, Settings.Secure.LOCATION_MODE_OFF) != Settings.Secure.LOCATION_MODE_OFF
+                    }
+                }
+                BuiltInAction.MEDIA_PLAY_PAUSE -> {
+                    val am = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+                    am?.isMusicActive == true
+                }
+                BuiltInAction.DEV_SHOW_TAPS ->
+                    Settings.System.getInt(cr, "show_touches", 0) == 1
+                BuiltInAction.DEV_POINTER_LOCATION ->
+                    Settings.System.getInt(cr, "pointer_location", 0) == 1
+                BuiltInAction.DEV_WIRELESS_DEBUGGING ->
+                    Settings.Global.getInt(cr, "adb_wifi_enabled", 0) == 1
+                BuiltInAction.DEV_STAY_AWAKE ->
+                    Settings.Global.getInt(cr, Settings.Global.STAY_ON_WHILE_PLUGGED_IN, 0) != 0
+                BuiltInAction.DEV_DEMO_MODE ->
+                    Settings.Global.getInt(cr, "sysui_tuner_demo_on", 0) == 1
+                BuiltInAction.DEV_SHOW_REFRESH_RATE ->
+                    Settings.System.getInt(cr, "show_refresh_rate", 0) == 1
+                else -> false
+            }
+        }.getOrDefault(false)
+    }
 
     fun executeSlice(context: Context, slice: PieSliceItem) {
         when (slice.kind) {

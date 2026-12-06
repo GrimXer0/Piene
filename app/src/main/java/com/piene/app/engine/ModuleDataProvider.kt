@@ -63,6 +63,7 @@ object ModuleDataProvider {
         val appPackage: String? = null,
         val customDrawable: Drawable? = null,
         val isHighlightedDefault: Boolean = false,
+        val isActive: Boolean = false,
         val subNodes: List<RadialModuleNode> = emptyList(),
         val onExecute: (Context) -> Unit
     )
@@ -119,7 +120,8 @@ object ModuleDataProvider {
                     "np_play",
                     if (playing) "Pause" else "Play",
                     if (playing) RadialGlyph.PAUSE else RadialGlyph.PLAY,
-                    isHighlightedDefault = true
+                    isHighlightedDefault = true,
+                    isActive = playing
                 ) {
                     ActionExecutor.executeAction(it, BuiltInAction.MEDIA_PLAY_PAUSE)
                 },
@@ -170,7 +172,8 @@ object ModuleDataProvider {
                 id = "np_play_pause",
                 label = if (isPlaying) "Pause" else "Play",
                 glyph = if (isPlaying) RadialGlyph.PAUSE else RadialGlyph.PLAY,
-                isHighlightedDefault = true
+                isHighlightedDefault = true,
+                isActive = isPlaying
             ) {
                 runCatching {
                     if (isPlaying) controller.transportControls.pause()
@@ -631,7 +634,8 @@ object ModuleDataProvider {
                     id = "mode_dnd",
                     label = if (dndActive) "Do Not Disturb · On" else "Do Not Disturb",
                     glyph = if (dndActive) RadialGlyph.MODE_ON else RadialGlyph.MODE_OFF,
-                    isHighlightedDefault = dndActive
+                    isHighlightedDefault = dndActive,
+                    isActive = dndActive
                 ) { ctx ->
                     CoroutineScope(Dispatchers.IO).launch {
                         val target = if (dndActive) "off" else "priority"
@@ -666,7 +670,8 @@ object ModuleDataProvider {
                     label = if (isActive) "$name · On" else name,
                     glyph = if (modeDrawable != null) RadialGlyph.CUSTOM_ICON else fallbackGlyph,
                     customDrawable = modeDrawable,
-                    isHighlightedDefault = isActive
+                    isHighlightedDefault = isActive,
+                    isActive = isActive
                 ) { _ ->
                     CoroutineScope(Dispatchers.IO).launch {
                         toggleAutomaticMode(ruleId, name, condId, !isActive)

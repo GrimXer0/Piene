@@ -182,6 +182,19 @@ fun PienePiePreviewCard(
     val safeSliceIdx = effectiveSliceIdx.takeIf { it in config.slices.indices } ?: -1
     val activeSlice = config.slices.getOrNull(safeSliceIdx)
 
+    val activeSliceIds = remember(config.slices, config.rings) {
+        buildSet {
+            config.slices.forEach { s ->
+                if (ActionExecutor.isSliceActive(context, s)) add(s.id)
+            }
+            config.rings.forEach { ring ->
+                ring.items.forEach { item ->
+                    if (ActionExecutor.isSliceActive(context, item)) add(item.id)
+                }
+            }
+        }
+    }
+
     // Resolve real module nodes off the main thread whenever an expandable MODULE slice is active
     val activeModuleType = if (
         autoExpandHighlighted &&
@@ -805,10 +818,17 @@ fun PienePiePreviewCard(
                     if (bevelPaintOrNull != null) nc.drawPath(solidPath, bevelPaintOrNull)
                 }
 
-                val orOrder = activeOuterRing.items.indices.sortedBy { if (it == highlightedOuterRingIdx) 1 else 0 }
+                val orOrder = activeOuterRing.items.indices.sortedBy {
+                    when {
+                        it == highlightedOuterRingIdx -> 2
+                        activeOuterRing.items[it].id in activeSliceIds -> 1
+                        else -> 0
+                    }
+                }
                 orOrder.forEach { idx ->
                     val item = activeOuterRing.items[idx]
                     val isHovered = idx == highlightedOuterRingIdx
+                    val isOn = item.id in activeSliceIds
                     val relStart = orStartRel + idx * (orPerSweep + orGap) + orGap / 2f
                     val relCenter = relStart + orPerSweep / 2f
                     val expandAng = if (isHovered) 1.5f else 0f
@@ -817,7 +837,7 @@ fun PienePiePreviewCard(
                     val effInner = if (isHovered) curInner - 2f * unitPx else curInner
                     val effOuter = if (isHovered) curOuter + 6f * unitPx else curOuter
 
-                    if (!isSolidMerged || isHovered) {
+                    if (!isSolidMerged || isHovered || isOn) {
                         val isEdgeAtStart = idx == activeOuterRing.items.lastIndex
                         val isEdgeAtEnd = idx == 0
                         val path = PieMenuGeometry.buildRoundedAnnularSector(
@@ -831,9 +851,20 @@ fun PienePiePreviewCard(
                             startEdgeCornerRadius = if (isEdgeAtStart) orEdgeCornerR else orCornerR,
                             endEdgeCornerRadius = if (isEdgeAtEnd) orEdgeCornerR else orCornerR
                         )
-                        slicePaint.color = if (isHovered) orColors.active else orColors.idle
+                        slicePaint.color = when {
+                            isHovered -> orColors.active
+                            isOn -> orColors.toggled
+                            else -> orColors.idle
+                        }
                         nc.drawPath(path, slicePaint)
-                        if (bevelPaintOrNull != null) nc.drawPath(path, bevelPaintOrNull)
+                        if (isOn && !isHovered) {
+                            borderPaint.shader = null
+                            borderPaint.color = orColors.toggledBorder
+                            borderPaint.strokeWidth = (1.15f * unitPx).coerceAtLeast(0.8f)
+                            nc.drawPath(path, borderPaint)
+                        } else if (bevelPaintOrNull != null) {
+                            nc.drawPath(path, bevelPaintOrNull)
+                        }
                     }
 
                     val midR = (effInner + effOuter) * 0.5f
@@ -845,7 +876,11 @@ fun PienePiePreviewCard(
                         cx = cx + cos(rad).toFloat() * midR,
                         cy = cy + sin(rad).toFloat() * midR,
                         sizePx = orIconSize,
-                        tintColor = if (isHovered) orColors.onActive else orColors.onIdle
+                        tintColor = when {
+                            isHovered -> orColors.onActive
+                            isOn -> orColors.onToggled
+                            else -> orColors.onIdle
+                        }
                     )
                 }
             }
@@ -957,7 +992,13 @@ fun PienePiePreviewCard(
                     if (bevelPaintOrNull != null) nc.drawPath(solidPath, bevelPaintOrNull)
                 }
 
-                val drawOrder = slices.indices.sortedBy { if (it == activeIdx) 1 else 0 }
+                val drawOrder = slices.indices.sortedBy {
+                    when {
+                        it == activeIdx -> 2
+                        slices[it].id in activeSliceIds -> 1
+                        else -> 0
+                    }
+                }
                 val midIndex = (slices.size - 1) / 2f
 
                 drawOrder.forEach { index ->
@@ -1018,7 +1059,8 @@ fun PienePiePreviewCard(
                     }
                     val effOuterR = effInnerR + ((outerR + highlightOutward) - baseInner) * radialGrow
 
-                    if (!isSolidMerged || isHighlighted) {
+                    val isOn = slice.id in activeSliceIds
+                    if (!isSolidMerged || isHighlighted || isOn) {
                         val edgeCornerR = cornerR * 2.0f
                         val isEdgeAtStart = index == slices.lastIndex
                         val isEdgeAtEnd = index == 0
@@ -1033,10 +1075,18 @@ fun PienePiePreviewCard(
                             startEdgeCornerRadius = if (isEdgeAtStart) edgeCornerR else cornerR,
                             endEdgeCornerRadius = if (isEdgeAtEnd) edgeCornerR else cornerR
                         )
-                        slicePaint.color = if (isHighlighted) colors.active else colors.idle
+                        slicePaint.color = when {
+                            isHighlighted -> colors.active
+                            isOn -> colors.toggled
+                            else -> colors.idle
+                        }
                         nc.drawPath(path, slicePaint)
 
-                        if (cust.bevelEnabled) {
+                        if (isOn && !isHighlighted) {
+                            borderPaint.color = colors.toggledBorder
+                            borderPaint.strokeWidth = (1.15f * unitPx).coerceAtLeast(0.8f)
+                            nc.drawPath(path, borderPaint)
+                        } else if (cust.bevelEnabled) {
                             borderPaint.color = AndroidColor.argb(
                                 (72 * if (isHighlighted) 1f else mainAlphaMul).toInt().coerceIn(0, 255),
                                 255, 255, 255
@@ -1051,7 +1101,11 @@ fun PienePiePreviewCard(
                     val rad = Math.toRadians(canvasCenterDeg.toDouble())
                     val ix = cx + cos(rad).toFloat() * midR
                     val iy = cy + sin(rad).toFloat() * midR
-                    val iconTint = if (isHighlighted) colors.onActive else colors.onIdle
+                    val iconTint = when {
+                        isHighlighted -> colors.onActive
+                        isOn -> colors.onToggled
+                        else -> colors.onIdle
+                    }
                     val ringIconKey = if (slice.kind == SliceKind.RING) {
                         config.rings.firstOrNull { it.id == slice.ringId }?.iconKey
                     } else null
@@ -1287,9 +1341,20 @@ fun PienePiePreviewCard(
                     }
                 }
 
-                val subOrder = (0 until effectiveExpansion.itemCount).sortedBy { if (it == effectiveSubIdx) 1 else 0 }
+                fun isSubTileOn(idx: Int): Boolean = when (effectiveExpansion) {
+                    is PreviewExpansion.Ring -> effectiveExpansion.ring.items.getOrNull(idx)?.id in activeSliceIds
+                    is PreviewExpansion.Module -> effectiveExpansion.nodes.getOrNull(idx)?.isActive == true
+                }
+                val subOrder = (0 until effectiveExpansion.itemCount).sortedBy {
+                    when {
+                        it == effectiveSubIdx -> 2
+                        isSubTileOn(it) -> 1
+                        else -> 0
+                    }
+                }
                 subOrder.forEach { idx ->
                     val isSubActive = idx == effectiveSubIdx
+                    val isSubOn = isSubTileOn(idx)
                     val subItemSpring = if (isSubActive) subSpring else 0f
                     val subNudge = if (!isSolidMerged && effectiveSubIdx >= 0 && !isSubActive) {
                         (if (idx < effectiveSubIdx) -2.0f else 2.0f) * subSpring
@@ -1300,7 +1365,7 @@ fun PienePiePreviewCard(
                     val effInner = animInner - 2.0f * unitPx * subItemSpring
                     val effOuter = animOuter + 9.0f * unitPx * subItemSpring
 
-                    if (!isSolidMerged || isSubActive) {
+                    if (!isSolidMerged || isSubActive || isSubOn) {
                         val lastIdx = effectiveExpansion.itemCount - 1
                         val isEdgeAtStart = idx == lastIdx
                         val isEdgeAtEnd = idx == 0
@@ -1315,9 +1380,17 @@ fun PienePiePreviewCard(
                             startEdgeCornerRadius = if (isEdgeAtStart) fanEdgeCornerR else fanCornerR,
                             endEdgeCornerRadius = if (isEdgeAtEnd) fanEdgeCornerR else fanCornerR
                         )
-                        slicePaint.color = if (isSubActive) fanColors.active else fanColors.idle
+                        slicePaint.color = when {
+                            isSubActive -> fanColors.active
+                            isSubOn -> fanColors.toggled
+                            else -> fanColors.idle
+                        }
                         nc.drawPath(path, slicePaint)
-                        if (cust.bevelEnabled) {
+                        if (isSubOn && !isSubActive) {
+                            borderPaint.color = fanColors.toggledBorder
+                            borderPaint.strokeWidth = (1.15f * unitPx).coerceAtLeast(0.8f)
+                            nc.drawPath(path, borderPaint)
+                        } else if (cust.bevelEnabled) {
                             borderPaint.color = AndroidColor.argb((72 * rp).toInt().coerceIn(0, 255), 255, 255, 255)
                             borderPaint.strokeWidth = (1.15f * unitPx).coerceAtLeast(0.8f)
                             nc.drawPath(path, borderPaint)
@@ -1329,7 +1402,11 @@ fun PienePiePreviewCard(
                     val rad = Math.toRadians(canvasCenterDeg.toDouble())
                     val ix = cx + cos(rad).toFloat() * midR
                     val iy = cy + sin(rad).toFloat() * midR
-                    val tint = if (isSubActive) fanColors.onActive else fanColors.onIdle
+                    val tint = when {
+                        isSubActive -> fanColors.onActive
+                        isSubOn -> fanColors.onToggled
+                        else -> fanColors.onIdle
+                    }
                     val iconPx = ((cust.iconSizeDp * 0.94f + 4f * subItemSpring) * unitPx).coerceAtLeast(11.dp.toPx())
 
                     when (effectiveExpansion) {
