@@ -155,10 +155,7 @@ fun PienePiePreviewCard(
     val cust = when (activeTheme) {
         PieThemeId.EXPRESSIVE -> config.look.expressive
         PieThemeId.SOLID -> config.look.solid
-        PieThemeId.NEURAL_EXPRESSIVE -> config.look.neuralExpressive
     }
-    val isNeuralExpressive = activeTheme == PieThemeId.NEURAL_EXPRESSIVE
-    val isDarkSurface = PieMenuGeometry.isDarkSurface(surface.toArgb())
 
     // Live interactive preview states (when user taps slices, outer ring, sliders, or expanded fan tiles)
     var localSliceHighlight by remember { mutableIntStateOf(highlightedIndex) }
@@ -296,20 +293,6 @@ fun PienePiePreviewCard(
                 repeatMode = RepeatMode.Restart
             ),
             label = "previewSeekWavePhase"
-        )
-        phase
-    } else 0f
-
-    val neuralPhase = if (isNeuralExpressive && !compact) {
-        val infinite = rememberInfiniteTransition(label = "previewNeuralShimmer")
-        val phase by infinite.animateFloat(
-            initialValue = 0f,
-            targetValue = 360f,
-            animationSpec = infiniteRepeatable(
-                animation = tween(durationMillis = 9000, easing = LinearEasing),
-                repeatMode = RepeatMode.Restart
-            ),
-            label = "previewNeuralPhase"
         )
         phase
     } else 0f
@@ -471,13 +454,6 @@ fun PienePiePreviewCard(
     val monthDayFormat = remember { SimpleDateFormat("MMM d", Locale.getDefault()) }
     val batteryPercent = remember(config.look.centerMode) { readBatteryPercent(context) }
 
-    val effectiveBackdropTop = if (isNeuralExpressive) {
-        if (isDarkSurface) Color(0xFF101526) else Color(0xFFEDF1FF)
-    } else backdropTop
-    val effectiveBackdropBottom = if (isNeuralExpressive) {
-        if (isDarkSurface) Color(0xFF090C18) else Color(0xFFE3E9FF)
-    } else backdropBottom
-
     Box(
         modifier = modifier
             .fillMaxWidth()
@@ -485,7 +461,7 @@ fun PienePiePreviewCard(
             .clip(RoundedCornerShape(if (compact) 16.dp else 24.dp))
             .background(
                 Brush.verticalGradient(
-                    colors = listOf(effectiveBackdropTop, effectiveBackdropBottom)
+                    colors = listOf(backdropTop, backdropBottom)
                 )
             )
             .testTag("pie_preview_card")
@@ -743,32 +719,19 @@ fun PienePiePreviewCard(
             val fanP = (p / 0.78f).coerceIn(0f, 1f)
             val sliderP = ((p - 0.58f) / 0.42f).coerceIn(0f, 1f)
 
-            // Subtle ambient tonal glow or signature Neural Expressive iridescent aura behind the pie
-            if (isNeuralExpressive) {
-                PieMenuGeometry.drawNeuralAuraBackdrop(
-                    canvas = nc,
-                    cx = cx,
-                    cy = cy,
-                    outerR = outerR,
-                    style = cust.colorStyle,
-                    isDark = isDarkSurface,
-                    alphaMul = baseAlphaMul,
-                    phaseDeg = neuralPhase
-                )
-            } else {
-                drawCircle(
-                    brush = Brush.radialGradient(
-                        colors = listOf(
-                            accent.copy(alpha = 0.10f),
-                            Color.Transparent
-                        ),
-                        center = Offset(metrics.cx, metrics.cy),
-                        radius = metrics.outerR * 1.85f
+            // Subtle ambient tonal glow behind the pie
+            drawCircle(
+                brush = Brush.radialGradient(
+                    colors = listOf(
+                        accent.copy(alpha = 0.10f),
+                        Color.Transparent
                     ),
-                    radius = metrics.outerR * 1.85f,
-                    center = Offset(metrics.cx, metrics.cy)
-                )
-            }
+                    center = Offset(metrics.cx, metrics.cy),
+                    radius = metrics.outerR * 1.85f
+                ),
+                radius = metrics.outerR * 1.85f,
+                center = Offset(metrics.cx, metrics.cy)
+            )
 
             val colors = PieMenuGeometry.resolvePieColors(
                 style = cust.colorStyle,
@@ -878,31 +841,9 @@ fun PienePiePreviewCard(
                             startEdgeCornerRadius = if (isEdgeAtStart) orEdgeCornerR else orCornerR,
                             endEdgeCornerRadius = if (isEdgeAtEnd) orEdgeCornerR else orCornerR
                         )
-                        if (isNeuralExpressive) {
-                            PieMenuGeometry.drawNeuralStyledPath(
-                                canvas = nc,
-                                path = path,
-                                fillPaint = slicePaint,
-                                strokePaint = borderPaint,
-                                cx = cx,
-                                cy = cy,
-                                innerR = effInner,
-                                outerR = effOuter,
-                                isActive = isHovered,
-                                style = cust.colorStyle,
-                                isDark = isDarkSurface,
-                                alphaMul = orAlpha,
-                                phaseDeg = neuralPhase,
-                                unitPx = unitPx,
-                                bevelEnabled = cust.bevelEnabled,
-                                shadowPercent = cust.shadowPercent,
-                                shadowSoftnessPercent = cust.shadowSoftnessPercent
-                            )
-                        } else {
-                            slicePaint.color = if (isHovered) orColors.active else orColors.idle
-                            nc.drawPath(path, slicePaint)
-                            if (bevelPaintOrNull != null) nc.drawPath(path, bevelPaintOrNull)
-                        }
+                        slicePaint.color = if (isHovered) orColors.active else orColors.idle
+                        nc.drawPath(path, slicePaint)
+                        if (bevelPaintOrNull != null) nc.drawPath(path, bevelPaintOrNull)
                     }
 
                     val midR = (effInner + effOuter) * 0.5f
@@ -948,17 +889,7 @@ fun PienePiePreviewCard(
                 thumbPaint.strokeWidth = (3.4f * unitPx).coerceAtLeast(1.8f)
                 dotPaint.color = sColors.active
 
-                val sliderBevel: Paint? = if (isNeuralExpressive) {
-                    sliderFillPaint.shader = PieMenuGeometry.createNeuralActiveShader(cx, cy, cust.colorStyle, isDarkSurface, sAlpha, neuralPhase)
-                    sliderTrackPaint.shader = PieMenuGeometry.createNeuralIdleShader(cx, cy, sliderInnerR, sliderOuterR, cust.colorStyle, isDarkSurface, sAlpha)
-                    thumbPaint.shader = PieMenuGeometry.createNeuralActiveShader(cx, cy, cust.colorStyle, isDarkSurface, sAlpha, neuralPhase)
-                    PieMenuGeometry.applyNeuralShadow(sliderFillPaint, cust.shadowPercent, cust.shadowSoftnessPercent, unitPx, isActive = true, isDark = isDarkSurface, alphaMul = sAlpha)
-                    PieMenuGeometry.applyNeuralShadow(sliderTrackPaint, cust.shadowPercent, cust.shadowSoftnessPercent, unitPx, isActive = false, isDark = isDarkSurface, alphaMul = sAlpha)
-                    borderPaint.apply {
-                        shader = PieMenuGeometry.createNeuralRimShader(cx, cy, cust.colorStyle, isDarkSurface, isActive = false, alphaMul = sAlpha, phaseDeg = neuralPhase)
-                        strokeWidth = (1.25f * unitPx).coerceAtLeast(0.9f)
-                    }
-                } else bevelPaintOrNull
+                val sliderBevel: Paint? = bevelPaintOrNull
 
                 val sliderLayouts = PieMenuGeometry.computeSliderBandLayouts(
                     top = config.topSlider,
@@ -1118,38 +1049,16 @@ fun PienePiePreviewCard(
                             startEdgeCornerRadius = if (isEdgeAtStart) edgeCornerR else cornerR,
                             endEdgeCornerRadius = if (isEdgeAtEnd) edgeCornerR else cornerR
                         )
-                        if (isNeuralExpressive) {
-                            PieMenuGeometry.drawNeuralStyledPath(
-                                canvas = nc,
-                                path = path,
-                                fillPaint = slicePaint,
-                                strokePaint = borderPaint,
-                                cx = cx,
-                                cy = cy,
-                                innerR = effInnerR,
-                                outerR = effOuterR,
-                                isActive = isHighlighted,
-                                style = cust.colorStyle,
-                                isDark = isDarkSurface,
-                                alphaMul = if (isHighlighted) baseAlphaMul else mainAlphaMul,
-                                phaseDeg = neuralPhase,
-                                unitPx = unitPx,
-                                bevelEnabled = cust.bevelEnabled,
-                                shadowPercent = cust.shadowPercent,
-                                shadowSoftnessPercent = cust.shadowSoftnessPercent
-                            )
-                        } else {
-                            slicePaint.color = if (isHighlighted) colors.active else colors.idle
-                            nc.drawPath(path, slicePaint)
+                        slicePaint.color = if (isHighlighted) colors.active else colors.idle
+                        nc.drawPath(path, slicePaint)
 
-                            if (cust.bevelEnabled) {
-                                borderPaint.color = AndroidColor.argb(
-                                    (72 * if (isHighlighted) 1f else mainAlphaMul).toInt().coerceIn(0, 255),
-                                    255, 255, 255
-                                )
-                                borderPaint.strokeWidth = (1.15f * unitPx).coerceAtLeast(0.8f)
-                                nc.drawPath(path, borderPaint)
-                            }
+                        if (cust.bevelEnabled) {
+                            borderPaint.color = AndroidColor.argb(
+                                (72 * if (isHighlighted) 1f else mainAlphaMul).toInt().coerceIn(0, 255),
+                                255, 255, 255
+                            )
+                            borderPaint.strokeWidth = (1.15f * unitPx).coerceAtLeast(0.8f)
+                            nc.drawPath(path, borderPaint)
                         }
                     }
 
@@ -1243,32 +1152,13 @@ fun PienePiePreviewCard(
                             theme = activeTheme
                         )
                     } else colors
-                    if (isNeuralExpressive) {
-                        PieMenuGeometry.drawNeuralStyledHub(
-                            canvas = nc,
-                            cx = cx,
-                            cy = cy,
-                            hubR = hubR,
-                            hubPaint = hubPaint,
-                            strokePaint = borderPaint,
-                            style = cust.colorStyle,
-                            isDark = isDarkSurface,
-                            alphaMul = hubAlphaMul,
-                            phaseDeg = neuralPhase,
-                            unitPx = unitPx,
-                            bevelEnabled = cust.bevelEnabled,
-                            shadowPercent = cust.shadowPercent,
-                            shadowSoftnessPercent = cust.shadowSoftnessPercent
-                        )
-                    } else {
-                        PieMenuGeometry.applyShadow(hubPaint, cust.shadowPercent, cust.shadowSoftnessPercent, unitPx, hubAlphaMul)
-                        hubPaint.color = hubColors.idle
-                        nc.drawCircle(cx, cy, hubR, hubPaint)
-                        if (cust.bevelEnabled) {
-                            borderPaint.color = AndroidColor.argb((72 * hubAlphaMul).toInt().coerceIn(0, 255), 255, 255, 255)
-                            borderPaint.strokeWidth = (1.15f * unitPx).coerceAtLeast(0.8f)
-                            nc.drawCircle(cx, cy, hubR, borderPaint)
-                        }
+                    PieMenuGeometry.applyShadow(hubPaint, cust.shadowPercent, cust.shadowSoftnessPercent, unitPx, hubAlphaMul)
+                    hubPaint.color = hubColors.idle
+                    nc.drawCircle(cx, cy, hubR, hubPaint)
+                    if (cust.bevelEnabled) {
+                        borderPaint.color = AndroidColor.argb((72 * hubAlphaMul).toInt().coerceIn(0, 255), 255, 255, 255)
+                        borderPaint.strokeWidth = (1.15f * unitPx).coerceAtLeast(0.8f)
+                        nc.drawCircle(cx, cy, hubR, borderPaint)
                     }
 
                     if (showLabelInHub) {
@@ -1349,27 +1239,8 @@ fun PienePiePreviewCard(
                             activeAlphaMul = rp,
                             theme = activeTheme
                         )
-                        if (isNeuralExpressive) {
-                            PieMenuGeometry.drawNeuralStyledHub(
-                                canvas = nc,
-                                cx = cx,
-                                cy = cy,
-                                hubR = coverR,
-                                hubPaint = hubPaint,
-                                strokePaint = borderPaint,
-                                style = cust.colorStyle,
-                                isDark = isDarkSurface,
-                                alphaMul = rp,
-                                phaseDeg = neuralPhase,
-                                unitPx = unitPx,
-                                bevelEnabled = cust.bevelEnabled,
-                                shadowPercent = cust.shadowPercent,
-                                shadowSoftnessPercent = cust.shadowSoftnessPercent
-                            )
-                        } else {
-                            hubPaint.color = coverColors.idle
-                            nc.drawCircle(cx, cy, coverR, hubPaint)
-                        }
+                        hubPaint.color = coverColors.idle
+                        nc.drawCircle(cx, cy, coverR, hubPaint)
                         val iconCx = if (orientation == PiePreviewOrientation.RIGHT_EDGE) cx - coverR * 0.46f else cx
                         val iconCy = if (orientation == PiePreviewOrientation.RIGHT_EDGE) cy else cy - coverR * 0.46f
                         PieCanvasIcons.drawMaterialIcon(
@@ -1462,34 +1333,12 @@ fun PienePiePreviewCard(
                             startEdgeCornerRadius = if (isEdgeAtStart) fanEdgeCornerR else fanCornerR,
                             endEdgeCornerRadius = if (isEdgeAtEnd) fanEdgeCornerR else fanCornerR
                         )
-                        if (isNeuralExpressive) {
-                            PieMenuGeometry.drawNeuralStyledPath(
-                                canvas = nc,
-                                path = path,
-                                fillPaint = slicePaint,
-                                strokePaint = borderPaint,
-                                cx = cx,
-                                cy = cy,
-                                innerR = effInner,
-                                outerR = effOuter,
-                                isActive = isSubActive,
-                                style = cust.colorStyle,
-                                isDark = isDarkSurface,
-                                alphaMul = rp,
-                                phaseDeg = neuralPhase,
-                                unitPx = unitPx,
-                                bevelEnabled = cust.bevelEnabled,
-                                shadowPercent = cust.shadowPercent,
-                                shadowSoftnessPercent = cust.shadowSoftnessPercent
-                            )
-                        } else {
-                            slicePaint.color = if (isSubActive) fanColors.active else fanColors.idle
-                            nc.drawPath(path, slicePaint)
-                            if (cust.bevelEnabled) {
-                                borderPaint.color = AndroidColor.argb((72 * rp).toInt().coerceIn(0, 255), 255, 255, 255)
-                                borderPaint.strokeWidth = (1.15f * unitPx).coerceAtLeast(0.8f)
-                                nc.drawPath(path, borderPaint)
-                            }
+                        slicePaint.color = if (isSubActive) fanColors.active else fanColors.idle
+                        nc.drawPath(path, slicePaint)
+                        if (cust.bevelEnabled) {
+                            borderPaint.color = AndroidColor.argb((72 * rp).toInt().coerceIn(0, 255), 255, 255, 255)
+                            borderPaint.strokeWidth = (1.15f * unitPx).coerceAtLeast(0.8f)
+                            nc.drawPath(path, borderPaint)
                         }
                     }
 
@@ -1566,35 +1415,13 @@ fun PienePiePreviewCard(
                         pillAtTo = true,
                         unitPx = unitPx
                     )
-                    if (isNeuralExpressive) {
-                        PieMenuGeometry.drawNeuralStyledPath(
-                            canvas = nc,
-                            path = trackPath,
-                            fillPaint = sliderTrackPaint,
-                            strokePaint = borderPaint,
-                            cx = cx,
-                            cy = cy,
-                            innerR = seekInnerR,
-                            outerR = seekOuterR,
-                            isActive = false,
-                            style = cust.colorStyle,
-                            isDark = isDarkSurface,
-                            alphaMul = rp,
-                            phaseDeg = neuralPhase,
-                            unitPx = unitPx,
-                            bevelEnabled = cust.bevelEnabled,
-                            shadowPercent = cust.shadowPercent,
-                            shadowSoftnessPercent = cust.shadowSoftnessPercent
-                        )
-                    } else {
-                        PieMenuGeometry.applyShadow(sliderTrackPaint, cust.shadowPercent, cust.shadowSoftnessPercent, unitPx, rp)
-                        sliderTrackPaint.color = fanColors.idle
-                        nc.drawPath(trackPath, sliderTrackPaint)
-                        if (cust.bevelEnabled) {
-                            borderPaint.color = AndroidColor.argb((72 * rp).toInt().coerceIn(0, 255), 255, 255, 255)
-                            borderPaint.strokeWidth = (1.15f * unitPx).coerceAtLeast(0.8f)
-                            nc.drawPath(trackPath, borderPaint)
-                        }
+                    PieMenuGeometry.applyShadow(sliderTrackPaint, cust.shadowPercent, cust.shadowSoftnessPercent, unitPx, rp)
+                    sliderTrackPaint.color = fanColors.idle
+                    nc.drawPath(trackPath, sliderTrackPaint)
+                    if (cust.bevelEnabled) {
+                        borderPaint.color = AndroidColor.argb((72 * rp).toInt().coerceIn(0, 255), 255, 255, 255)
+                        borderPaint.strokeWidth = (1.15f * unitPx).coerceAtLeast(0.8f)
+                        nc.drawPath(trackPath, borderPaint)
                     }
 
                     val trackMarginDeg = 10f
@@ -1629,9 +1456,6 @@ fun PienePiePreviewCard(
 
                     // Filled progress arc (Wavy sine wave or Straight line)
                     seekFillPaint.color = fanColors.active
-                    seekFillPaint.shader = if (isNeuralExpressive) {
-                        PieMenuGeometry.createNeuralActiveShader(cx, cy, cust.colorStyle, isDarkSurface, rp, neuralPhase)
-                    } else null
                     seekFillPaint.strokeWidth = (3.7f * unitPx).coerceAtLeast(1.8f)
                     val isWavy = config.nowPlaying.seekStyle == NowPlayingSeekStyle.WAVY
                     val fillSteps = (44 * clampedFrac).toInt().coerceAtLeast(4)
@@ -1651,15 +1475,11 @@ fun PienePiePreviewCard(
                         if (i == 0) fillPath.moveTo(px, py) else fillPath.lineTo(px, py)
                     }
                     nc.drawPath(fillPath, seekFillPaint)
-                    seekFillPaint.shader = null
 
                     // Radial thumb tick at current seek position
                     val curRad = Math.toRadians(relToCanvasCenter(curRel).toDouble())
                     val tickHalf = (if (isScrubbingPreviewSeek) 12.5f else 9.5f) * unitPx
                     thumbPaint.color = fanColors.active
-                    thumbPaint.shader = if (isNeuralExpressive) {
-                        PieMenuGeometry.createNeuralActiveShader(cx, cy, cust.colorStyle, isDarkSurface, rp, neuralPhase)
-                    } else null
                     thumbPaint.strokeWidth = (3.4f * unitPx).coerceAtLeast(1.8f)
                     nc.drawLine(
                         cx + cos(curRad).toFloat() * (seekMidR - tickHalf),

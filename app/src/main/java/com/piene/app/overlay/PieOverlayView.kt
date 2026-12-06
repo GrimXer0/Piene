@@ -1026,9 +1026,6 @@ class PieOverlayView(
 
         val theme = config.look.activeTheme
         val isSolidMerged = theme == PieThemeId.SOLID
-        val isNeuralExpressive = theme == PieThemeId.NEURAL_EXPRESSIVE
-        val isDarkSurface = PieMenuGeometry.isDarkSurface(surfaceColor)
-        val neuralPhase = if (isNeuralExpressive) ((SystemClock.uptimeMillis() % 9000L) / 9000f) * 360f else 0f
 
         val resolvedColors = PieMenuGeometry.resolvePieColors(
             style = cust.colorStyle,
@@ -1051,22 +1048,6 @@ class PieOverlayView(
         PieMenuGeometry.applyShadow(hubPaint, cust.shadowPercent, cust.shadowSoftnessPercent, density, mainAlphaMul)
         PieMenuGeometry.applyShadow(sliderFillPaint, cust.shadowPercent, cust.shadowSoftnessPercent, density, mainAlphaMul)
         PieMenuGeometry.applyShadow(sliderTrackPaint, cust.shadowPercent, cust.shadowSoftnessPercent, density, mainAlphaMul)
-
-        if (isNeuralExpressive && baseAlphaMul > 0.02f) {
-            PieMenuGeometry.drawNeuralAuraBackdrop(
-                canvas = canvas,
-                cx = anchorX,
-                cy = anchorY,
-                outerR = outerR,
-                style = cust.colorStyle,
-                isDark = isDarkSurface,
-                alphaMul = baseAlphaMul,
-                phaseDeg = neuralPhase
-            )
-            if (p > 0.02f && isAttachedToWindow) {
-                postInvalidateOnAnimation()
-            }
-        }
 
         val fanP = (p / 0.78f).coerceIn(0f, 1f)
         val sliderP = ((p - 0.62f) / 0.38f).coerceIn(0f, 1f)
@@ -1280,7 +1261,7 @@ class PieOverlayView(
                 activeAlphaMul = orAlpha,
                 theme = theme
             )
-            drawOuterRing(canvas, activeOuterRing, outerR + wheelPulsePx * 1.15f, orColors, orAlpha, sliderP, cust, isSolidMerged, isNeuralExpressive, isDarkSurface, neuralPhase)
+            drawOuterRing(canvas, activeOuterRing, outerR + wheelPulsePx * 1.15f, orColors, orAlpha, sliderP, cust, isSolidMerged)
         }
 
         // 0b. Outer curved sliders drawn BEHIND the fan so they emerge from behind the expanded fan!
@@ -1296,7 +1277,7 @@ class PieOverlayView(
                 activeAlphaMul = sAlpha,
                 theme = theme
             )
-            drawOuterSliders(canvas, outerR + wheelPulsePx * 0.9f, sliderColors, sAlpha, sliderP, cust, isNeuralExpressive, isDarkSurface, neuralPhase)
+            drawOuterSliders(canvas, outerR + wheelPulsePx * 0.9f, sliderColors, sAlpha, sliderP, cust)
         }
 
         // 1. Draw main pie slices with full motion choreography!
@@ -1412,35 +1393,13 @@ class PieOverlayView(
                         endEdgeCornerRadius = if (isEdgeAtEnd) edgeCornerR else cornerR
                     )
 
-                    if (isNeuralExpressive) {
-                        PieMenuGeometry.drawNeuralStyledPath(
-                            canvas = canvas,
-                            path = path,
-                            fillPaint = slicePaint,
-                            strokePaint = borderPaint,
-                            cx = anchorX,
-                            cy = anchorY,
-                            innerR = effInnerR,
-                            outerR = effOuterR,
-                            isActive = isHighlighted,
-                            style = cust.colorStyle,
-                            isDark = isDarkSurface,
-                            alphaMul = if (isHighlighted) baseAlphaMul else mainAlphaMul,
-                            phaseDeg = neuralPhase,
-                            unitPx = density,
-                            bevelEnabled = cust.bevelEnabled,
-                            shadowPercent = cust.shadowPercent,
-                            shadowSoftnessPercent = cust.shadowSoftnessPercent
-                        )
-                    } else {
-                        slicePaint.color = if (isHighlighted) sliceActiveColor else sliceIdleColor
-                        canvas.drawPath(path, slicePaint)
+                    slicePaint.color = if (isHighlighted) sliceActiveColor else sliceIdleColor
+                    canvas.drawPath(path, slicePaint)
 
-                        if (cust.bevelEnabled) {
-                            borderPaint.color = Color.argb((65 * (if (isHighlighted) 1f else mainAlphaMul)).toInt().coerceIn(0, 255), 255, 255, 255)
-                            borderPaint.strokeWidth = 1.15f * density
-                            canvas.drawPath(path, borderPaint)
-                        }
+                    if (cust.bevelEnabled) {
+                        borderPaint.color = Color.argb((65 * (if (isHighlighted) 1f else mainAlphaMul)).toInt().coerceIn(0, 255), 255, 255, 255)
+                        borderPaint.strokeWidth = 1.15f * density
+                        canvas.drawPath(path, borderPaint)
                     }
                 }
 
@@ -1529,9 +1488,6 @@ class PieOverlayView(
                 colors = hubColors,
                 alphaMul = hubAlphaMul * fanP,
                 cust = cust,
-                isNeuralExpressive = isNeuralExpressive,
-                isDarkSurface = isDarkSurface,
-                neuralPhase = neuralPhase,
                 centerLabel = if (showLabelInHub) tooltip else null
             )
         }
@@ -1563,7 +1519,7 @@ class PieOverlayView(
                 activeAlphaMul = rp,
                 theme = theme
             )
-            drawFocusedSubRing(canvas, ring, outerR, fanColors, rp, cust, isSolidMerged, isNeuralExpressive, isDarkSurface, neuralPhase)
+            drawFocusedSubRing(canvas, ring, outerR, fanColors, rp, cust, isSolidMerged)
         }
 
         // 4b. Focused Radial Module Ring (Now Playing controls + wavy seek bar, Calendar events + Level-2 Directions, Recent Apps, Current App)
@@ -1579,10 +1535,10 @@ class PieOverlayView(
                 activeAlphaMul = rp,
                 theme = theme
             )
-            drawFocusedModuleRing(canvas, focusedModuleNodes, outerR, fanColors, rp, cust, isSolidMerged, isNeuralExpressive, isDarkSurface, neuralPhase)
+            drawFocusedModuleRing(canvas, focusedModuleNodes, outerR, fanColors, rp, cust, isSolidMerged)
 
             if (mod == ModuleType.NOW_PLAYING && config.nowPlaying.seekStyle != NowPlayingSeekStyle.OFF) {
-                drawNowPlayingSeekBar(canvas, outerR, fanColors, rp, cust, isNeuralExpressive, isDarkSurface, neuralPhase)
+                drawNowPlayingSeekBar(canvas, outerR, fanColors, rp, cust)
             }
             if (focusedLevel2Nodes.isNotEmpty() && level2OpenProgress > 0.01f) {
                 val l2Colors = PieMenuGeometry.resolvePieColors(
@@ -1595,13 +1551,13 @@ class PieOverlayView(
                     activeAlphaMul = level2OpenProgress,
                     theme = theme
                 )
-                drawFocusedLevel2Ring(canvas, focusedLevel2Nodes, outerR, l2Colors, level2OpenProgress, cust, isSolidMerged, isNeuralExpressive, isDarkSurface, neuralPhase)
+                drawFocusedLevel2Ring(canvas, focusedLevel2Nodes, outerR, l2Colors, level2OpenProgress, cust, isSolidMerged)
             }
         }
 
         // 5. Floating White Tooltip Pill (hidden when label is displayed inside the center hub)
         if (!tooltip.isNullOrBlank() && !showLabelInHub) {
-            drawTooltipPill(canvas, tooltip, outerR, baseAlphaMul, isNeuralExpressive, isDarkSurface, cust.colorStyle, neuralPhase)
+            drawTooltipPill(canvas, tooltip, outerR, baseAlphaMul)
         }
     }
 
@@ -1612,10 +1568,7 @@ class PieOverlayView(
         colors: PieMenuGeometry.PieResolvedColors,
         rp: Float,
         cust: ThemeCustomization,
-        isSolidMerged: Boolean,
-        isNeuralExpressive: Boolean,
-        isDarkSurface: Boolean,
-        neuralPhase: Float
+        isSolidMerged: Boolean
     ) {
         if (nodes.isEmpty()) return
         val baseInnerR = mainOuterR + 23f * density
@@ -1685,34 +1638,12 @@ class PieOverlayView(
                     endEdgeCornerRadius = if (isEdgeAtEnd) edgeCornerR else cornerR
                 )
 
-                if (isNeuralExpressive) {
-                    PieMenuGeometry.drawNeuralStyledPath(
-                        canvas = canvas,
-                        path = path,
-                        fillPaint = slicePaint,
-                        strokePaint = borderPaint,
-                        cx = anchorX,
-                        cy = anchorY,
-                        innerR = effInner,
-                        outerR = effOuter,
-                        isActive = isHovered,
-                        style = cust.colorStyle,
-                        isDark = isDarkSurface,
-                        alphaMul = rp,
-                        phaseDeg = neuralPhase,
-                        unitPx = density,
-                        bevelEnabled = cust.bevelEnabled,
-                        shadowPercent = cust.shadowPercent,
-                        shadowSoftnessPercent = cust.shadowSoftnessPercent
-                    )
-                } else {
-                    slicePaint.color = if (isHovered) colors.active else colors.idle
-                    canvas.drawPath(path, slicePaint)
-                    if (cust.bevelEnabled) {
-                        borderPaint.color = Color.argb((65 * rp).toInt().coerceIn(0, 255), 255, 255, 255)
-                        borderPaint.strokeWidth = 1.15f * density
-                        canvas.drawPath(path, borderPaint)
-                    }
+                slicePaint.color = if (isHovered) colors.active else colors.idle
+                canvas.drawPath(path, slicePaint)
+                if (cust.bevelEnabled) {
+                    borderPaint.color = Color.argb((65 * rp).toInt().coerceIn(0, 255), 255, 255, 255)
+                    borderPaint.strokeWidth = 1.15f * density
+                    canvas.drawPath(path, borderPaint)
                 }
             }
 
@@ -1756,10 +1687,7 @@ class PieOverlayView(
         colors: PieMenuGeometry.PieResolvedColors,
         l2p: Float,
         cust: ThemeCustomization,
-        isSolidMerged: Boolean,
-        isNeuralExpressive: Boolean,
-        isDarkSurface: Boolean,
-        neuralPhase: Float
+        isSolidMerged: Boolean
     ) {
         if (nodes.isEmpty()) return
         val baseInnerR = mainOuterR + 97f * density
@@ -1828,34 +1756,12 @@ class PieOverlayView(
                     endEdgeCornerRadius = if (isEdgeAtEnd) edgeCornerR else cornerR
                 )
 
-                if (isNeuralExpressive) {
-                    PieMenuGeometry.drawNeuralStyledPath(
-                        canvas = canvas,
-                        path = path,
-                        fillPaint = slicePaint,
-                        strokePaint = borderPaint,
-                        cx = anchorX,
-                        cy = anchorY,
-                        innerR = effInner,
-                        outerR = effOuter,
-                        isActive = isHovered,
-                        style = cust.colorStyle,
-                        isDark = isDarkSurface,
-                        alphaMul = l2p,
-                        phaseDeg = neuralPhase,
-                        unitPx = density,
-                        bevelEnabled = cust.bevelEnabled,
-                        shadowPercent = cust.shadowPercent,
-                        shadowSoftnessPercent = cust.shadowSoftnessPercent
-                    )
-                } else {
-                    slicePaint.color = if (isHovered) colors.active else colors.idle
-                    canvas.drawPath(path, slicePaint)
-                    if (cust.bevelEnabled) {
-                        borderPaint.color = Color.argb((65 * l2p).toInt().coerceIn(0, 255), 255, 255, 255)
-                        borderPaint.strokeWidth = 1.15f * density
-                        canvas.drawPath(path, borderPaint)
-                    }
+                slicePaint.color = if (isHovered) colors.active else colors.idle
+                canvas.drawPath(path, slicePaint)
+                if (cust.bevelEnabled) {
+                    borderPaint.color = Color.argb((65 * l2p).toInt().coerceIn(0, 255), 255, 255, 255)
+                    borderPaint.strokeWidth = 1.15f * density
+                    canvas.drawPath(path, borderPaint)
                 }
             }
 
@@ -1874,10 +1780,7 @@ class PieOverlayView(
         mainOuterR: Float,
         colors: PieMenuGeometry.PieResolvedColors,
         rp: Float,
-        cust: ThemeCustomization,
-        isNeuralExpressive: Boolean,
-        isDarkSurface: Boolean,
-        neuralPhase: Float
+        cust: ThemeCustomization
     ) {
         val seekInnerR = mainOuterR + 95f * density - (1f - rp) * 12f * density
         val seekOuterR = seekInnerR + 36f * density
@@ -1899,35 +1802,13 @@ class PieOverlayView(
             pillAtFrom = true,
             pillAtTo = true
         )
-        if (isNeuralExpressive) {
-            PieMenuGeometry.drawNeuralStyledPath(
-                canvas = canvas,
-                path = trackPath,
-                fillPaint = sliderTrackPaint,
-                strokePaint = borderPaint,
-                cx = anchorX,
-                cy = anchorY,
-                innerR = seekInnerR,
-                outerR = seekOuterR,
-                isActive = false,
-                style = cust.colorStyle,
-                isDark = isDarkSurface,
-                alphaMul = rp,
-                phaseDeg = neuralPhase,
-                unitPx = density,
-                bevelEnabled = cust.bevelEnabled,
-                shadowPercent = cust.shadowPercent,
-                shadowSoftnessPercent = cust.shadowSoftnessPercent
-            )
-        } else {
-            PieMenuGeometry.applyShadow(sliderTrackPaint, cust.shadowPercent, cust.shadowSoftnessPercent, density, rp)
-            sliderTrackPaint.color = colors.idle
-            canvas.drawPath(trackPath, sliderTrackPaint)
-            if (cust.bevelEnabled) {
-                borderPaint.color = Color.argb((65 * rp).toInt().coerceIn(0, 255), 255, 255, 255)
-                borderPaint.strokeWidth = 1.15f * density
-                canvas.drawPath(trackPath, borderPaint)
-            }
+        PieMenuGeometry.applyShadow(sliderTrackPaint, cust.shadowPercent, cust.shadowSoftnessPercent, density, rp)
+        sliderTrackPaint.color = colors.idle
+        canvas.drawPath(trackPath, sliderTrackPaint)
+        if (cust.bevelEnabled) {
+            borderPaint.color = Color.argb((65 * rp).toInt().coerceIn(0, 255), 255, 255, 255)
+            borderPaint.strokeWidth = 1.15f * density
+            canvas.drawPath(trackPath, borderPaint)
         }
 
         val snap = focusedNowPlaying
@@ -1965,9 +1846,6 @@ class PieOverlayView(
         // Filled progress arc (Animated wavy sine wave or Straight, matching Sensu's Now Playing!)
         val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = colors.active
-            if (isNeuralExpressive) {
-                shader = PieMenuGeometry.createNeuralActiveShader(anchorX, anchorY, cust.colorStyle, isDarkSurface, rp, neuralPhase)
-            }
             style = Paint.Style.STROKE
             strokeWidth = 3.8f * density
             strokeCap = Paint.Cap.ROUND
@@ -1997,9 +1875,6 @@ class PieOverlayView(
         val curRad = Math.toRadians(relToCanvasCenterAngle(curRel).toDouble())
         val tickHalf = (if (isSeekingNowPlaying) 13f else 10f) * density
         thumbPaint.color = colors.active
-        thumbPaint.shader = if (isNeuralExpressive) {
-            PieMenuGeometry.createNeuralActiveShader(anchorX, anchorY, cust.colorStyle, isDarkSurface, rp, neuralPhase)
-        } else null
         thumbPaint.strokeWidth = 3.6f * density
         canvas.drawLine(
             anchorX + cos(curRad).toFloat() * (midR - tickHalf),
@@ -2008,7 +1883,6 @@ class PieOverlayView(
             anchorY + sin(curRad).toFloat() * (midR + tickHalf),
             thumbPaint
         )
-        thumbPaint.shader = null
 
         // Bottom elapsed time & top duration labels (updating live while playing or scrubbing!)
         if (snap != null && snap.durationMs > 0L) {
@@ -2053,10 +1927,7 @@ class PieOverlayView(
         colors: PieMenuGeometry.PieResolvedColors,
         rp: Float,
         cust: ThemeCustomization,
-        isSolidMerged: Boolean,
-        isNeuralExpressive: Boolean,
-        isDarkSurface: Boolean,
-        neuralPhase: Float
+        isSolidMerged: Boolean
     ) {
         val baseInnerR = mainOuterR + 23f * density
         val tileDepth = 60f * density
@@ -2125,34 +1996,12 @@ class PieOverlayView(
                     endEdgeCornerRadius = if (isEdgeAtEnd) edgeCornerR else cornerR
                 )
 
-                if (isNeuralExpressive) {
-                    PieMenuGeometry.drawNeuralStyledPath(
-                        canvas = canvas,
-                        path = path,
-                        fillPaint = slicePaint,
-                        strokePaint = borderPaint,
-                        cx = anchorX,
-                        cy = anchorY,
-                        innerR = effInner,
-                        outerR = effOuter,
-                        isActive = isHovered,
-                        style = cust.colorStyle,
-                        isDark = isDarkSurface,
-                        alphaMul = rp,
-                        phaseDeg = neuralPhase,
-                        unitPx = density,
-                        bevelEnabled = cust.bevelEnabled,
-                        shadowPercent = cust.shadowPercent,
-                        shadowSoftnessPercent = cust.shadowSoftnessPercent
-                    )
-                } else {
-                    slicePaint.color = if (isHovered) colors.active else colors.idle
-                    canvas.drawPath(path, slicePaint)
-                    if (cust.bevelEnabled) {
-                        borderPaint.color = Color.argb((65 * rp).toInt().coerceIn(0, 255), 255, 255, 255)
-                        borderPaint.strokeWidth = 1.15f * density
-                        canvas.drawPath(path, borderPaint)
-                    }
+                slicePaint.color = if (isHovered) colors.active else colors.idle
+                canvas.drawPath(path, slicePaint)
+                if (cust.bevelEnabled) {
+                    borderPaint.color = Color.argb((65 * rp).toInt().coerceIn(0, 255), 255, 255, 255)
+                    borderPaint.strokeWidth = 1.15f * density
+                    canvas.drawPath(path, borderPaint)
                 }
             }
 
@@ -2174,10 +2023,7 @@ class PieOverlayView(
         alphaMul: Float,
         emergeProgress: Float,
         cust: ThemeCustomization,
-        isSolidMerged: Boolean,
-        isNeuralExpressive: Boolean,
-        isDarkSurface: Boolean,
-        neuralPhase: Float
+        isSolidMerged: Boolean
     ) {
         val (targetInnerR, targetOuterR) = computeOuterRingRadii(mainOuterR)
         val depth = targetOuterR - targetInnerR
@@ -2240,34 +2086,12 @@ class PieOverlayView(
                     startEdgeCornerRadius = if (isEdgeAtStart) edgeCornerR else cornerR,
                     endEdgeCornerRadius = if (isEdgeAtEnd) edgeCornerR else cornerR
                 )
-                if (isNeuralExpressive) {
-                    PieMenuGeometry.drawNeuralStyledPath(
-                        canvas = canvas,
-                        path = path,
-                        fillPaint = slicePaint,
-                        strokePaint = borderPaint,
-                        cx = anchorX,
-                        cy = anchorY,
-                        innerR = effInner,
-                        outerR = effOuter,
-                        isActive = isHovered,
-                        style = cust.colorStyle,
-                        isDark = isDarkSurface,
-                        alphaMul = alphaMul,
-                        phaseDeg = neuralPhase,
-                        unitPx = density,
-                        bevelEnabled = cust.bevelEnabled,
-                        shadowPercent = cust.shadowPercent,
-                        shadowSoftnessPercent = cust.shadowSoftnessPercent
-                    )
-                } else {
-                    slicePaint.color = if (isHovered) colors.active else colors.idle
-                    canvas.drawPath(path, slicePaint)
-                    if (cust.bevelEnabled) {
-                        borderPaint.color = Color.argb((65 * alphaMul).toInt().coerceIn(0, 255), 255, 255, 255)
-                        borderPaint.strokeWidth = 1.15f * density
-                        canvas.drawPath(path, borderPaint)
-                    }
+                slicePaint.color = if (isHovered) colors.active else colors.idle
+                canvas.drawPath(path, slicePaint)
+                if (cust.bevelEnabled) {
+                    borderPaint.color = Color.argb((65 * alphaMul).toInt().coerceIn(0, 255), 255, 255, 255)
+                    borderPaint.strokeWidth = 1.15f * density
+                    canvas.drawPath(path, borderPaint)
                 }
             }
 
@@ -2286,10 +2110,7 @@ class PieOverlayView(
         colors: PieMenuGeometry.PieResolvedColors,
         alphaMul: Float,
         emergeProgress: Float = 1f,
-        cust: ThemeCustomization,
-        isNeuralExpressive: Boolean,
-        isDarkSurface: Boolean,
-        neuralPhase: Float
+        cust: ThemeCustomization
     ) {
         val bandThicknessPx = cust.sliderBandThicknessDp.coerceIn(24, 56) * density
         val targetInnerR = computeSliderBaseInnerR(mainOuterR)
@@ -2303,25 +2124,13 @@ class PieOverlayView(
         thumbPaint.strokeWidth = 3.4f * density
         dotPaint.color = colors.active
 
-        val sliderBevel: Paint? = when {
-            isNeuralExpressive -> {
-                sliderFillPaint.shader = PieMenuGeometry.createNeuralActiveShader(anchorX, anchorY, cust.colorStyle, isDarkSurface, alphaMul, neuralPhase)
-                sliderTrackPaint.shader = PieMenuGeometry.createNeuralIdleShader(anchorX, anchorY, sliderInnerR, sliderOuterR, cust.colorStyle, isDarkSurface, alphaMul)
-                thumbPaint.shader = PieMenuGeometry.createNeuralActiveShader(anchorX, anchorY, cust.colorStyle, isDarkSurface, alphaMul, neuralPhase)
-                PieMenuGeometry.applyNeuralShadow(sliderFillPaint, cust.shadowPercent, cust.shadowSoftnessPercent, density, isActive = true, isDark = isDarkSurface, alphaMul = alphaMul)
-                PieMenuGeometry.applyNeuralShadow(sliderTrackPaint, cust.shadowPercent, cust.shadowSoftnessPercent, density, isActive = false, isDark = isDarkSurface, alphaMul = alphaMul)
-                borderPaint.apply {
-                    shader = PieMenuGeometry.createNeuralRimShader(anchorX, anchorY, cust.colorStyle, isDarkSurface, isActive = false, alphaMul = alphaMul, phaseDeg = neuralPhase)
-                    strokeWidth = 1.25f * density
-                }
-            }
-            cust.bevelEnabled -> borderPaint.apply {
+        val sliderBevel: Paint? = if (cust.bevelEnabled) {
+            borderPaint.apply {
                 shader = null
                 color = Color.argb((65 * alphaMul).toInt().coerceIn(0, 255), 255, 255, 255)
                 strokeWidth = 1.15f * density
             }
-            else -> null
-        }
+        } else null
 
         val layouts = PieMenuGeometry.computeSliderBandLayouts(
             top = config.topSlider,
@@ -2599,37 +2408,15 @@ class PieOverlayView(
         colors: PieMenuGeometry.PieResolvedColors,
         alphaMul: Float,
         cust: ThemeCustomization,
-        isNeuralExpressive: Boolean,
-        isDarkSurface: Boolean,
-        neuralPhase: Float,
         centerLabel: String? = null
     ) {
         val r = hubR.coerceAtLeast(36f * density)
-        if (isNeuralExpressive) {
-            PieMenuGeometry.drawNeuralStyledHub(
-                canvas = canvas,
-                cx = anchorX,
-                cy = anchorY,
-                hubR = r,
-                hubPaint = hubPaint,
-                strokePaint = borderPaint,
-                style = cust.colorStyle,
-                isDark = isDarkSurface,
-                alphaMul = alphaMul,
-                phaseDeg = neuralPhase,
-                unitPx = density,
-                bevelEnabled = cust.bevelEnabled,
-                shadowPercent = cust.shadowPercent,
-                shadowSoftnessPercent = cust.shadowSoftnessPercent
-            )
-        } else {
-            hubPaint.color = colors.idle
-            canvas.drawCircle(anchorX, anchorY, r, hubPaint)
-            if (cust.bevelEnabled) {
-                borderPaint.color = Color.argb((65 * alphaMul).toInt().coerceIn(0, 255), 255, 255, 255)
-                borderPaint.strokeWidth = 1.15f * density
-                canvas.drawCircle(anchorX, anchorY, r, borderPaint)
-            }
+        hubPaint.color = colors.idle
+        canvas.drawCircle(anchorX, anchorY, r, hubPaint)
+        if (cust.bevelEnabled) {
+            borderPaint.color = Color.argb((65 * alphaMul).toInt().coerceIn(0, 255), 255, 255, 255)
+            borderPaint.strokeWidth = 1.15f * density
+            canvas.drawCircle(anchorX, anchorY, r, borderPaint)
         }
 
         val textOffsetX = if (isRightEdge) -r * 0.48f else r * 0.48f
@@ -2698,11 +2485,7 @@ class PieOverlayView(
         canvas: Canvas,
         label: String,
         outerR: Float,
-        alphaMul: Float,
-        isNeuralExpressive: Boolean,
-        isDarkSurface: Boolean,
-        colorStyle: PieColorStyle,
-        neuralPhase: Float
+        alphaMul: Float
     ) {
         textPaint.typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
         textPaint.textSize = 16f * density
@@ -2727,25 +2510,9 @@ class PieOverlayView(
         }
 
         val rect = RectF(cx - pillW / 2f, cy - pillH / 2f, cx + pillW / 2f, cy + pillH / 2f)
-        if (isNeuralExpressive && isDarkSurface) {
-            pillPaint.color = Color.argb((242 * alphaMul).toInt().coerceIn(0, 255), 20, 26, 48)
-            canvas.drawRoundRect(rect, pillH / 2f, pillH / 2f, pillPaint)
-            borderPaint.shader = PieMenuGeometry.createNeuralRimShader(cx, cy, colorStyle, isDark = true, isActive = true, alphaMul = alphaMul * 0.85f, phaseDeg = neuralPhase)
-            borderPaint.strokeWidth = 1.4f * density
-            canvas.drawRoundRect(rect, pillH / 2f, pillH / 2f, borderPaint)
-            borderPaint.shader = null
-            textPaint.color = Color.argb((255 * alphaMul).toInt().coerceIn(0, 255), 238, 243, 255)
-        } else {
-            pillPaint.color = Color.argb((255 * alphaMul).toInt(), 255, 252, 250)
-            canvas.drawRoundRect(rect, pillH / 2f, pillH / 2f, pillPaint)
-            if (isNeuralExpressive) {
-                borderPaint.shader = PieMenuGeometry.createNeuralRimShader(cx, cy, colorStyle, isDark = false, isActive = true, alphaMul = alphaMul * 0.8f, phaseDeg = neuralPhase)
-                borderPaint.strokeWidth = 1.4f * density
-                canvas.drawRoundRect(rect, pillH / 2f, pillH / 2f, borderPaint)
-                borderPaint.shader = null
-            }
-            textPaint.color = Color.argb((255 * alphaMul).toInt(), 30, 18, 14)
-        }
+        pillPaint.color = Color.argb((255 * alphaMul).toInt(), 255, 252, 250)
+        canvas.drawRoundRect(rect, pillH / 2f, pillH / 2f, pillPaint)
+        textPaint.color = Color.argb((255 * alphaMul).toInt(), 30, 18, 14)
         canvas.drawText(label, cx, cy + 5.5f * density, textPaint)
     }
 

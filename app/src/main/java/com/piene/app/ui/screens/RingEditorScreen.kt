@@ -611,13 +611,11 @@ private fun RingFanPreviewCard(
     val context = LocalContext.current
     val activeTheme = config.look.activeTheme
     val isSolidMerged = activeTheme == com.piene.app.model.PieThemeId.SOLID
-    val isNeuralExpressive = activeTheme == com.piene.app.model.PieThemeId.NEURAL_EXPRESSIVE
     val cust = config.look.currentCustomization()
     val primaryArgb = MaterialTheme.colorScheme.primary.toArgb()
     val onPrimaryArgb = MaterialTheme.colorScheme.onPrimary.toArgb()
     val surfaceArgb = MaterialTheme.colorScheme.surfaceContainerHigh.toArgb()
     val onSurfaceArgb = MaterialTheme.colorScheme.onSurface.toArgb()
-    val isDarkSurface = com.piene.app.overlay.PieMenuGeometry.isDarkSurface(surfaceArgb)
 
     val colors = remember(activeTheme, cust.colorStyle, primaryArgb, onPrimaryArgb, surfaceArgb, onSurfaceArgb) {
         com.piene.app.overlay.PieMenuGeometry.resolvePieColors(
@@ -693,7 +691,6 @@ private fun RingFanPreviewCard(
             }
 
             val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
-            val strokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
             com.piene.app.overlay.PieMenuGeometry.applyShadow(fillPaint, cust.shadowPercent, cust.shadowSoftnessPercent, unitPx)
             val bevelPaint = if (cust.bevelEnabled) {
                 Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -702,19 +699,6 @@ private fun RingFanPreviewCard(
                     strokeWidth = (1.15f * unitPx).coerceAtLeast(0.8f)
                 }
             } else null
-
-            if (isNeuralExpressive) {
-                com.piene.app.overlay.PieMenuGeometry.drawNeuralAuraBackdrop(
-                    canvas = nc,
-                    cx = cx,
-                    cy = cy,
-                    outerR = parentOuterR + 48.dp.toPx(),
-                    style = cust.colorStyle,
-                    isDark = isDarkSurface,
-                    alphaMul = 1f,
-                    phaseDeg = 0f
-                )
-            }
 
             // 1. Active parent ring wedge
             val parentPath = com.piene.app.overlay.PieMenuGeometry.buildRoundedAnnularSector(
@@ -726,31 +710,9 @@ private fun RingFanPreviewCard(
                 sweepAngleDeg = parentHalfSweep * 2f,
                 cornerRadius = (cust.cornerRadiusDp * unitPx).coerceAtLeast(6.dp.toPx())
             )
-            if (isNeuralExpressive) {
-                com.piene.app.overlay.PieMenuGeometry.drawNeuralStyledPath(
-                    canvas = nc,
-                    path = parentPath,
-                    fillPaint = fillPaint,
-                    strokePaint = strokePaint,
-                    cx = cx,
-                    cy = cy,
-                    innerR = parentInnerR,
-                    outerR = parentOuterR,
-                    isActive = true,
-                    style = cust.colorStyle,
-                    isDark = isDarkSurface,
-                    alphaMul = 1f,
-                    phaseDeg = 0f,
-                    unitPx = unitPx,
-                    bevelEnabled = cust.bevelEnabled,
-                    shadowPercent = cust.shadowPercent,
-                    shadowSoftnessPercent = cust.shadowSoftnessPercent
-                )
-            } else {
-                fillPaint.color = colors.active
-                nc.drawPath(parentPath, fillPaint)
-                if (bevelPaint != null) nc.drawPath(parentPath, bevelPaint)
-            }
+            fillPaint.color = colors.active
+            nc.drawPath(parentPath, fillPaint)
+            if (bevelPaint != null) nc.drawPath(parentPath, bevelPaint)
 
             val parentIconR = com.piene.app.overlay.PieMenuGeometry.centroidRadius(parentInnerR, parentOuterR, parentHalfSweep * 2f)
             val parentRad = Math.toRadians(parentMidAngle.toDouble())
@@ -819,31 +781,9 @@ private fun RingFanPreviewCard(
                             startEdgeCornerRadius = if (idx == 0) fanEdgeCorner else fanCorner,
                             endEdgeCornerRadius = if (idx == items.lastIndex) fanEdgeCorner else fanCorner
                         )
-                        if (isNeuralExpressive) {
-                            com.piene.app.overlay.PieMenuGeometry.drawNeuralStyledPath(
-                                canvas = nc,
-                                path = tilePath,
-                                fillPaint = fillPaint,
-                                strokePaint = strokePaint,
-                                cx = cx,
-                                cy = cy,
-                                innerR = effInner,
-                                outerR = effOuter,
-                                isActive = isSelected,
-                                style = cust.colorStyle,
-                                isDark = isDarkSurface,
-                                alphaMul = 1f,
-                                phaseDeg = 0f,
-                                unitPx = unitPx,
-                                bevelEnabled = cust.bevelEnabled,
-                                shadowPercent = cust.shadowPercent,
-                                shadowSoftnessPercent = cust.shadowSoftnessPercent
-                            )
-                        } else {
-                            fillPaint.color = if (isSelected) colors.active else colors.idle
-                            nc.drawPath(tilePath, fillPaint)
-                            if (bevelPaint != null) nc.drawPath(tilePath, bevelPaint)
-                        }
+                        fillPaint.color = if (isSelected) colors.active else colors.idle
+                        nc.drawPath(tilePath, fillPaint)
+                        if (bevelPaint != null) nc.drawPath(tilePath, bevelPaint)
                     }
 
                     val midR = com.piene.app.overlay.PieMenuGeometry.centroidRadius(effInner, effOuter, effSweep)
