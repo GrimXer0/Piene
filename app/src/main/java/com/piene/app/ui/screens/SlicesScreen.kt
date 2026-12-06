@@ -5,6 +5,7 @@ import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.layout.Arrangement
@@ -102,6 +103,7 @@ fun SlicesScreen(
     onRequestShevery: () -> Unit
 ) {
     var selectedIdx by remember { mutableIntStateOf(2.coerceAtMost((config.slices.size - 1).coerceAtLeast(0))) }
+    var allowPreviewExpand by remember { mutableStateOf(false) }
     var showAddSheet by remember { mutableStateOf(false) }
     var addSheetInitialTab by remember { mutableStateOf(AddSliceTab.ACTIONS) }
     var addSheetMode by remember { mutableStateOf("add") } // "add", "replace", "hold"
@@ -173,7 +175,11 @@ fun SlicesScreen(
                 highlightedIndex = if (config.slices.isNotEmpty()) safeSelected else -1,
                 orientation = PiePreviewOrientation.BOTTOM_EDGE,
                 height = 212.dp,
-                onSliceTap = { idx -> selectedIdx = idx }
+                autoExpandHighlighted = allowPreviewExpand && draggingSliceId == null,
+                onSliceTap = { idx ->
+                    selectedIdx = idx
+                    allowPreviewExpand = true
+                }
             )
         }
 
@@ -207,10 +213,14 @@ fun SlicesScreen(
                         }
                     },
                 onSelect = {
-                    selectedIdx = index
-                    editingSliceId = slice.id
+                    if (draggingSliceId == null) {
+                        allowPreviewExpand = false
+                        selectedIdx = index
+                        editingSliceId = slice.id
+                    }
                 },
                 onDragStart = {
+                    allowPreviewExpand = false
                     draggingSliceId = slice.id
                     dragOffsetY = 0f
                     selectedIdx = latestSlices.indexOfFirst { it.id == slice.id }.coerceAtLeast(0)
@@ -862,6 +872,10 @@ private fun SliceRowCard(
         label = "sliceHandle"
     )
 
+    val latestOnDragStart by rememberUpdatedState(onDragStart)
+    val latestOnDragDelta by rememberUpdatedState(onDragDelta)
+    val latestOnDragEnd by rememberUpdatedState(onDragEnd)
+
     Row(
         modifier = modifier
             .fillMaxWidth()
@@ -875,15 +889,15 @@ private fun SliceRowCard(
             }
             .clip(shape)
             .background(bg)
-            .clickable(onClick = onSelect)
+            .clickable(enabled = !isDragging, onClick = onSelect)
             .pointerInput(slice.id) {
                 detectDragGesturesAfterLongPress(
-                    onDragStart = { onDragStart() },
-                    onDragEnd = { onDragEnd() },
-                    onDragCancel = { onDragEnd() },
+                    onDragStart = { latestOnDragStart() },
+                    onDragEnd = { latestOnDragEnd() },
+                    onDragCancel = { latestOnDragEnd() },
                     onDrag = { change, dragAmount ->
                         change.consume()
-                        onDragDelta(dragAmount.y)
+                        latestOnDragDelta(dragAmount.y)
                     }
                 )
             }
@@ -944,15 +958,20 @@ private fun SliceRowCard(
         // Interactive drag-to-reorder handle (=)
         Box(
             modifier = Modifier
-                .size(width = 40.dp, height = 38.dp)
+                .size(48.dp)
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null,
+                    onClick = {}
+                )
                 .pointerInput(slice.id) {
                     detectDragGestures(
-                        onDragStart = { onDragStart() },
-                        onDragEnd = { onDragEnd() },
-                        onDragCancel = { onDragEnd() },
+                        onDragStart = { latestOnDragStart() },
+                        onDragEnd = { latestOnDragEnd() },
+                        onDragCancel = { latestOnDragEnd() },
                         onDrag = { change, dragAmount ->
                             change.consume()
-                            onDragDelta(dragAmount.y)
+                            latestOnDragDelta(dragAmount.y)
                         }
                     )
                 },

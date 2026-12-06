@@ -658,16 +658,15 @@ private fun RingFanPreviewCard(
                         val dy = offset.y - cy
                         val dist = kotlin.math.hypot(dx, dy)
                         if (dist in (fanInnerR - 8.dp.toPx())..(fanOuterR + 12.dp.toPx())) {
-                            val deg = Math.toDegrees(kotlin.math.atan2(dy.toDouble(), dx.toDouble())).toFloat()
-                            val parentMidAngle = -90f
+                            val relDeg = Math.toDegrees(kotlin.math.atan2((-dx).toDouble(), (-dy).toDouble())).toFloat()
                             val gapDeg = if (isSolidMerged) 0f else {
                                 com.piene.app.overlay.PieMenuGeometry.computeSliceGapDeg(false, cust.sliceGapDp).coerceAtMost(4.5f)
                             }
                             val maxSpan = if (items.size <= 3) 66f else if (items.size <= 5) 100f else 132f
                             val perDeg = (18.5f).coerceAtMost((maxSpan / items.size) - gapDeg).coerceAtLeast(13.5f)
                             val totalSpan = items.size * perDeg + (items.size - 1) * gapDeg
-                            val startDeg = parentMidAngle - totalSpan / 2f
-                            val idx = ((deg - startDeg) / (perDeg + gapDeg)).toInt()
+                            val startRel = -totalSpan / 2f
+                            val idx = ((relDeg - startRel) / (perDeg + gapDeg)).toInt()
                             if (idx in items.indices) onItemTap(idx)
                         }
                     }
@@ -757,6 +756,7 @@ private fun RingFanPreviewCard(
                     if (bevelPaint != null) nc.drawPath(solidPath, bevelPaint)
                 }
 
+                val startRel = -totalSpan / 2f
                 val drawOrder = items.indices.sortedBy { if (it == highlightedIndex) 1 else 0 }
                 drawOrder.forEach { idx ->
                     val item = items[idx]
@@ -764,7 +764,8 @@ private fun RingFanPreviewCard(
                     val nudge = if (!isSolidMerged && highlightedIndex in items.indices && !isSelected) {
                         if (idx < highlightedIndex) -1.8f else 1.8f
                     } else 0f
-                    val segCenter = startDeg + idx * (perDeg + gapDeg) + perDeg / 2f + nudge
+                    val relCenter = startRel + idx * (perDeg + gapDeg) + perDeg / 2f + nudge
+                    val segCenter = parentMidAngle - relCenter
                     val effSweep = perDeg + if (isSelected) 3.4f else 0f
                     val effInner = fanInnerR - if (isSelected) 2.dp.toPx() else 0f
                     val effOuter = fanOuterR + if (isSelected) 7.dp.toPx() else 0f
@@ -778,8 +779,8 @@ private fun RingFanPreviewCard(
                             startAngleDeg = segCenter - effSweep / 2f,
                             sweepAngleDeg = effSweep,
                             cornerRadius = fanCorner,
-                            startEdgeCornerRadius = if (idx == 0) fanEdgeCorner else fanCorner,
-                            endEdgeCornerRadius = if (idx == items.lastIndex) fanEdgeCorner else fanCorner
+                            startEdgeCornerRadius = if (idx == items.lastIndex) fanEdgeCorner else fanCorner,
+                            endEdgeCornerRadius = if (idx == 0) fanEdgeCorner else fanCorner
                         )
                         fillPaint.color = if (isSelected) colors.active else colors.idle
                         nc.drawPath(tilePath, fillPaint)

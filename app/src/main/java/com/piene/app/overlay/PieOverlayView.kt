@@ -683,7 +683,7 @@ class PieOverlayView(
     }
 
     private fun computeTotalSpanDeg(): Float =
-        PieMenuGeometry.computeTotalSpanDeg(config.slices.size, config.look.fillTheEdge)
+        PieMenuGeometry.computeTotalSpanDeg()
 
     private fun computeSliceCenterRel(sliceIndex: Int): Float {
         val count = config.slices.size.coerceAtLeast(1)

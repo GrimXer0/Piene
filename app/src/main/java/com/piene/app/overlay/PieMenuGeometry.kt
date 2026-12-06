@@ -97,10 +97,7 @@ object PieMenuGeometry {
         return Color.argb(a, Color.red(color), Color.green(color), Color.blue(color))
     }
 
-    fun computeTotalSpanDeg(sliceCount: Int, fillTheEdge: Boolean): Float {
-        if (fillTheEdge) return 175f
-        return (sliceCount.coerceAtLeast(1) * 28f).coerceIn(72f, 175f)
-    }
+    fun computeTotalSpanDeg(): Float = 175f
 
     fun computeSliceGapDeg(isSolidMerged: Boolean, sliceGapDp: Int): Float {
         if (isSolidMerged) return 0f

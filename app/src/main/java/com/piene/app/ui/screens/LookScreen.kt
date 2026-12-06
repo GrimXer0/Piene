@@ -413,33 +413,6 @@ fun LookScreen(
         }
 
         item {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(18.dp))
-                    .background(MaterialTheme.colorScheme.surfaceContainer)
-                    .clickable { onUpdateLook { it.copy(fillTheEdge = !it.fillTheEdge) } }
-                    .padding(horizontal = 16.dp, vertical = 14.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text("Fill the edge", style = MaterialTheme.typography.titleMedium)
-                    Spacer(Modifier.height(2.dp))
-                    Text(
-                        "Slices spread along the whole edge, however many. The outer ring follows them.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-                Spacer(Modifier.width(12.dp))
-                PieneSwitch(
-                    checked = look.fillTheEdge,
-                    onCheckedChange = { checked -> onUpdateLook { it.copy(fillTheEdge = checked) } }
-                )
-            }
-        }
-
-        item {
             ExpandableLookRow(
                 icon = PieneIcons.Disc,
                 title = "Center of the pie",

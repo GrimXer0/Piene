@@ -872,16 +872,18 @@ fun RingEditorBottomSheet(
                             if (bevelPaint != null) nc.drawPath(solidPath, bevelPaint)
                         }
 
+                        val startRel = -totalFanSpan / 2f
                         shown.forEachIndexed { idx, item ->
-                            val sDeg = startDeg + idx * (step + gapDeg)
-                            val cDeg = sDeg + step / 2f
+                            val relStart = startRel + idx * (step + gapDeg)
+                            val sDeg = 270f - (relStart + step)
+                            val cDeg = 270f - (relStart + step / 2f)
                             if (!isSolidMerged) {
                                 val tilePath = com.piene.app.overlay.PieMenuGeometry.buildRoundedAnnularSector(
                                     cx = cx, cy = cy, innerR = fInner, outerR = fOuter,
                                     startAngleDeg = sDeg, sweepAngleDeg = step,
                                     cornerRadius = fanCorner,
-                                    startEdgeCornerRadius = if (idx == 0) fanEdgeCorner else fanCorner,
-                                    endEdgeCornerRadius = if (idx == shown.lastIndex) fanEdgeCorner else fanCorner
+                                    startEdgeCornerRadius = if (idx == shown.lastIndex) fanEdgeCorner else fanCorner,
+                                    endEdgeCornerRadius = if (idx == 0) fanEdgeCorner else fanCorner
                                 )
                                 fillPaint.color = colors.idle
                                 nc.drawPath(tilePath, fillPaint)

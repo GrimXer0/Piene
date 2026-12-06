@@ -506,7 +506,7 @@ fun PienePiePreviewCard(
                             val relDeg = if (orientation == PiePreviewOrientation.RIGHT_EDGE) {
                                 Math.toDegrees(atan2(dy.toDouble(), (-dx).toDouble())).toFloat()
                             } else {
-                                Math.toDegrees(atan2(dx.toDouble(), (-dy).toDouble())).toFloat()
+                                Math.toDegrees(atan2((-dx).toDouble(), (-dy).toDouble())).toFloat()
                             }
                             return dist to relDeg
                         }
@@ -526,16 +526,8 @@ fun PienePiePreviewCard(
                                 val seekCenter = parentCenterRel.coerceIn(-40f, 40f)
                                 val halfSpan = 42f
                                 val trackMarginDeg = 10f
-                                val fracStartRel = if (orientation == PiePreviewOrientation.BOTTOM_EDGE) {
-                                    seekCenter - halfSpan + trackMarginDeg
-                                } else {
-                                    seekCenter + halfSpan - trackMarginDeg
-                                }
-                                val fracEndRel = if (orientation == PiePreviewOrientation.BOTTOM_EDGE) {
-                                    seekCenter + halfSpan - trackMarginDeg
-                                } else {
-                                    seekCenter - halfSpan + trackMarginDeg
-                                }
+                                val fracStartRel = seekCenter + halfSpan - trackMarginDeg
+                                val fracEndRel = seekCenter - halfSpan + trackMarginDeg
                                 fun applySeek(rel: Float) {
                                     previewSeekFraction = ((rel - fracStartRel) / (fracEndRel - fracStartRel)).coerceIn(0.03f, 0.98f)
                                     isScrubbingPreviewSeek = true
@@ -562,7 +554,7 @@ fun PienePiePreviewCard(
                                 top = config.topSlider,
                                 middle = config.middleSlider,
                                 bottom = config.bottomSlider,
-                                fillLeftToRight = orientation == PiePreviewOrientation.BOTTOM_EDGE
+                                fillLeftToRight = false
                             )
                             val pickedBand = PieMenuGeometry.pickSliderBand(layouts, downRel)
                             if (pickedBand != null) {
@@ -637,7 +629,7 @@ fun PienePiePreviewCard(
 
                         // 3. Tap on Outer Ring buttons
                         if (activeOuterRing != null && dist in (metrics.outerRingInnerR - 4f * metrics.unitPx)..(metrics.outerRingOuterR + 6f * metrics.unitPx)) {
-                            val totalSpan = PieMenuGeometry.computeTotalSpanDeg(config.slices.size, config.look.fillTheEdge)
+                            val totalSpan = PieMenuGeometry.computeTotalSpanDeg()
                             val startRel = -totalSpan / 2f
                             val step = totalSpan / activeOuterRing.items.size
                             val idx = ((relDeg - startRel) / step).toInt()
@@ -650,7 +642,7 @@ fun PienePiePreviewCard(
 
                         // 4. Tap on Main Pie slices
                         if (config.slices.isNotEmpty() && dist in (metrics.innerR * 0.85f)..(metrics.outerR + 14f * metrics.unitPx)) {
-                            val totalSpan = PieMenuGeometry.computeTotalSpanDeg(config.slices.size, config.look.fillTheEdge)
+                            val totalSpan = PieMenuGeometry.computeTotalSpanDeg()
                             val startRel = -totalSpan / 2f
                             val step = totalSpan / config.slices.size
                             val idx = ((relDeg - startRel) / step).toInt()
@@ -763,12 +755,12 @@ fun PienePiePreviewCard(
 
             fun relToCanvasCenter(relDeg: Float): Float = when (orientation) {
                 PiePreviewOrientation.RIGHT_EDGE -> 180f - relDeg
-                PiePreviewOrientation.BOTTOM_EDGE -> 270f + relDeg
+                PiePreviewOrientation.BOTTOM_EDGE -> 270f - relDeg
             }
 
             fun relToCanvasStart(relStart: Float, sweep: Float): Float = when (orientation) {
                 PiePreviewOrientation.RIGHT_EDGE -> 180f - (relStart + sweep)
-                PiePreviewOrientation.BOTTOM_EDGE -> 270f + relStart
+                PiePreviewOrientation.BOTTOM_EDGE -> 270f - (relStart + sweep)
             }
 
             // 1. Optional Outer Ring (drawn behind the main fan, matching PieOverlayView!)
@@ -790,7 +782,7 @@ fun PienePiePreviewCard(
                 val curInner = hiddenInner + (targetInner - hiddenInner) * sliderP
                 val curOuter = curInner + depth * (0.7f + 0.3f * sliderP)
 
-                val orSpan = PieMenuGeometry.computeTotalSpanDeg(slices.size, config.look.fillTheEdge)
+                val orSpan = PieMenuGeometry.computeTotalSpanDeg()
                 val orGap = if (isSolidMerged) 0f else PieMenuGeometry.computeSliceGapDeg(false, cust.sliceGapDp).coerceAtMost(4.5f)
                 val orPerSweep = ((orSpan / activeOuterRing.items.size) - orGap).coerceAtLeast(8f)
                 val orStartRel = -orSpan / 2f
@@ -826,10 +818,8 @@ fun PienePiePreviewCard(
                     val effOuter = if (isHovered) curOuter + 6f * unitPx else curOuter
 
                     if (!isSolidMerged || isHovered) {
-                        val isEdgeAtStart = (orientation == PiePreviewOrientation.RIGHT_EDGE && idx == activeOuterRing.items.lastIndex) ||
-                            (orientation == PiePreviewOrientation.BOTTOM_EDGE && idx == 0)
-                        val isEdgeAtEnd = (orientation == PiePreviewOrientation.RIGHT_EDGE && idx == 0) ||
-                            (orientation == PiePreviewOrientation.BOTTOM_EDGE && idx == activeOuterRing.items.lastIndex)
+                        val isEdgeAtStart = idx == activeOuterRing.items.lastIndex
+                        val isEdgeAtEnd = idx == 0
                         val path = PieMenuGeometry.buildRoundedAnnularSector(
                             cx = cx,
                             cy = cy,
@@ -895,7 +885,7 @@ fun PienePiePreviewCard(
                     top = config.topSlider,
                     middle = config.middleSlider,
                     bottom = config.bottomSlider,
-                    fillLeftToRight = orientation == PiePreviewOrientation.BOTTOM_EDGE
+                    fillLeftToRight = false
                 )
                 sliderLayouts.forEach { band ->
                     val frac = when (band.slot) {
@@ -941,7 +931,7 @@ fun PienePiePreviewCard(
                     PieMotionStyle.SWEEP -> 0.20f + 0.80f * fanP
                     else -> 1f
                 }
-                val totalSpan = PieMenuGeometry.computeTotalSpanDeg(slices.size, config.look.fillTheEdge) * fanFrac
+                val totalSpan = PieMenuGeometry.computeTotalSpanDeg() * fanFrac
                 val gapDeg = PieMenuGeometry.computeSliceGapDeg(isSolidMerged, cust.sliceGapDp)
                 val sliceSweep = ((totalSpan / slices.size) - gapDeg).coerceAtLeast(6f)
                 val startRel = -totalSpan / 2f
@@ -1030,14 +1020,8 @@ fun PienePiePreviewCard(
 
                     if (!isSolidMerged || isHighlighted) {
                         val edgeCornerR = cornerR * 2.0f
-                        val isEdgeAtStart = when (orientation) {
-                            PiePreviewOrientation.RIGHT_EDGE -> index == slices.lastIndex
-                            PiePreviewOrientation.BOTTOM_EDGE -> index == 0
-                        }
-                        val isEdgeAtEnd = when (orientation) {
-                            PiePreviewOrientation.RIGHT_EDGE -> index == 0
-                            PiePreviewOrientation.BOTTOM_EDGE -> index == slices.lastIndex
-                        }
+                        val isEdgeAtStart = index == slices.lastIndex
+                        val isEdgeAtEnd = index == 0
                         val path = PieMenuGeometry.buildRoundedAnnularSector(
                             cx = cx,
                             cy = cy,
@@ -1318,10 +1302,8 @@ fun PienePiePreviewCard(
 
                     if (!isSolidMerged || isSubActive) {
                         val lastIdx = effectiveExpansion.itemCount - 1
-                        val isEdgeAtStart = (orientation == PiePreviewOrientation.RIGHT_EDGE && idx == lastIdx) ||
-                            (orientation == PiePreviewOrientation.BOTTOM_EDGE && idx == 0)
-                        val isEdgeAtEnd = (orientation == PiePreviewOrientation.RIGHT_EDGE && idx == 0) ||
-                            (orientation == PiePreviewOrientation.BOTTOM_EDGE && idx == lastIdx)
+                        val isEdgeAtStart = idx == lastIdx
+                        val isEdgeAtEnd = idx == 0
                         val path = PieMenuGeometry.buildRoundedAnnularSector(
                             cx = cx,
                             cy = cy,
@@ -1425,16 +1407,8 @@ fun PienePiePreviewCard(
                     }
 
                     val trackMarginDeg = 10f
-                    val fracStartRel = if (orientation == PiePreviewOrientation.BOTTOM_EDGE) {
-                        seekCenter - halfSpan + trackMarginDeg // 0% (left)
-                    } else {
-                        seekCenter + halfSpan - trackMarginDeg // 0% (bottom)
-                    }
-                    val fracEndRel = if (orientation == PiePreviewOrientation.BOTTOM_EDGE) {
-                        seekCenter + halfSpan - trackMarginDeg // 100% (right)
-                    } else {
-                        seekCenter - halfSpan + trackMarginDeg // 100% (top)
-                    }
+                    val fracStartRel = seekCenter + halfSpan - trackMarginDeg // 0% (left on bottom-edge, bottom on right-edge)
+                    val fracEndRel = seekCenter - halfSpan + trackMarginDeg // 100% (right on bottom-edge, top on right-edge)
                     val clampedFrac = previewSeekFraction.coerceIn(0.04f, 0.96f)
                     val curRel = fracStartRel + (fracEndRel - fracStartRel) * clampedFrac
 
@@ -1500,16 +1474,8 @@ fun PienePiePreviewCard(
                     textPaint.typeface = Typeface.create(Typeface.DEFAULT, Typeface.NORMAL)
                     textPaint.textSize = (9.5f * unitPx).coerceIn(6.5.dp.toPx(), 11.dp.toPx())
 
-                    val startLabelRel = if (orientation == PiePreviewOrientation.BOTTOM_EDGE) {
-                        seekCenter - halfSpan + 3.8f
-                    } else {
-                        seekCenter + halfSpan - 3.8f
-                    }
-                    val endLabelRel = if (orientation == PiePreviewOrientation.BOTTOM_EDGE) {
-                        seekCenter + halfSpan - 3.8f
-                    } else {
-                        seekCenter - halfSpan + 3.8f
-                    }
+                    val startLabelRel = seekCenter + halfSpan - 3.8f
+                    val endLabelRel = seekCenter - halfSpan + 3.8f
                     val startRad = Math.toRadians(relToCanvasCenter(startLabelRel).toDouble())
                     nc.drawText(
                         posTxt,
@@ -1696,11 +1662,11 @@ private fun computePreviewMetrics(
     val sOuter = sInner + bandThickDp * unitPx
 
     val (cx, cy) = if (zoomToHighlighted && highlightedIndex in config.slices.indices) {
-        val totalSpan = PieMenuGeometry.computeTotalSpanDeg(config.slices.size, config.look.fillTheEdge)
+        val totalSpan = PieMenuGeometry.computeTotalSpanDeg()
         val startRel = -totalSpan / 2f
         val step = totalSpan / config.slices.size
         val relCenter = startRel + (highlightedIndex + 0.5f) * step
-        val centerAngleDeg = if (orientation == PiePreviewOrientation.RIGHT_EDGE) 180f - relCenter else 270f + relCenter
+        val centerAngleDeg = if (orientation == PiePreviewOrientation.RIGHT_EDGE) 180f - relCenter else 270f - relCenter
         val rad = Math.toRadians(centerAngleDeg.toDouble())
         val midR = PieMenuGeometry.centroidRadius(innerR, outerR, step)
         val targetX = if (orientation == PiePreviewOrientation.RIGHT_EDGE) width * 0.62f else width * 0.50f
@@ -1822,7 +1788,7 @@ private suspend fun loadModulePreviewPayload(
 
 private fun computeSliceCenterRel(config: PieneConfig, isSolid: Boolean, sliceIndex: Int): Float {
     val count = config.slices.size.coerceAtLeast(1)
-    val totalSpan = PieMenuGeometry.computeTotalSpanDeg(count, config.look.fillTheEdge)
+    val totalSpan = PieMenuGeometry.computeTotalSpanDeg()
     val gapDeg = PieMenuGeometry.computeSliceGapDeg(isSolid, config.look.currentCustomization().sliceGapDp)
     val sliceSweep = ((totalSpan / count) - gapDeg).coerceAtLeast(6f)
     val startRel = -totalSpan / 2f
