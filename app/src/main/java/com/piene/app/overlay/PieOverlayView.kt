@@ -23,15 +23,12 @@ import android.os.Vibrator
 import android.os.VibratorManager
 import android.provider.Settings
 import android.view.HapticFeedbackConstants
-import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.SoundEffectConstants
 import android.view.View
 import android.view.animation.AccelerateInterpolator
 import android.view.animation.DecelerateInterpolator
 import android.view.animation.OvershootInterpolator
-import android.window.OnBackInvokedCallback
-import android.window.OnBackInvokedDispatcher
 import androidx.core.view.ViewCompat
 import com.piene.app.MainActivity
 import com.piene.app.engine.ActionExecutor
@@ -80,14 +77,8 @@ class PieOverlayView(
     private val winLoc = IntArray(2)
     private val leftExclusionRect = Rect()
     private val rightExclusionRect = Rect()
-    private var backInvokedCallback: Any? = null
-
-    init {
-        if (blockSystemBack) {
-            isFocusable = true
-            isFocusableInTouchMode = true
-        }
-    }
+    private val appliedLeftExclusionRect = Rect()
+    private val appliedRightExclusionRect = Rect()
 
     private var isRightEdge = true
     private var rawAnchorY = 0f
@@ -190,42 +181,24 @@ class PieOverlayView(
 
     override fun onAttachedToWindow() {
         super.onAttachedToWindow()
-        if (blockSystemBack) {
-            requestFocus()
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                val cb = OnBackInvokedCallback {
-                    // Absorb system Back gesture for the entire duration the overlay is open
-                }
-                backInvokedCallback = cb
-                runCatching {
-                    findOnBackInvokedDispatcher()?.registerOnBackInvokedCallback(
-                        OnBackInvokedDispatcher.PRIORITY_OVERLAY,
-                        cb
-                    )
-                }
-            }
-        }
+        appliedLeftExclusionRect.setEmpty()
+        appliedRightExclusionRect.setEmpty()
+        applyGestureExclusion()
     }
 
     override fun onDetachedFromWindow() {
-        if (blockSystemBack && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            val cb = backInvokedCallback as? OnBackInvokedCallback
-            if (cb != null) {
-                runCatching { findOnBackInvokedDispatcher()?.unregisterOnBackInvokedCallback(cb) }
-            }
-            backInvokedCallback = null
-        }
+        appliedLeftExclusionRect.setEmpty()
+        appliedRightExclusionRect.setEmpty()
         openAnimator?.cancel()
         ringAnimator?.cancel()
         level2Animator?.cancel()
         super.onDetachedFromWindow()
     }
 
-    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
-        if (blockSystemBack && event.keyCode == KeyEvent.KEYCODE_BACK) {
-            return true
-        }
-        return super.dispatchKeyEvent(event)
+    override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
+        super.onSizeChanged(w, h, oldw, oldh)
+        recomputeAnchor()
+        applyGestureExclusion()
     }
 
     override fun onLayout(changed: Boolean, left: Int, top: Int, right: Int, bottom: Int) {
@@ -235,16 +208,20 @@ class PieOverlayView(
     }
 
     private fun applyGestureExclusion() {
-        if (!blockSystemBack || width <= 0 || height <= 0) return
-        val edgeW = (48f * density).toInt().coerceAtMost(width / 2)
-        val maxBandH = (200f * density).toInt().coerceAtMost(height)
+        if (!blockSystemBack || !isAttachedToWindow || width <= 0 || height <= 0) return
+        val edgeW = (56f * density).toInt().coerceAtMost(width / 2)
+        val maxBandH = (196f * density).toInt().coerceAtMost(height)
         val halfBand = maxBandH / 2
         val centerY = anchorY.toInt().coerceIn(halfBand, (height - halfBand).coerceAtLeast(halfBand))
         val top = (centerY - halfBand).coerceIn(0, (height - maxBandH).coerceAtLeast(0))
         val bottom = (top + maxBandH).coerceAtMost(height)
         leftExclusionRect.set(0, top, edgeW, bottom)
         rightExclusionRect.set(width - edgeW, top, width, bottom)
-        ViewCompat.setSystemGestureExclusionRects(this, listOf(leftExclusionRect, rightExclusionRect))
+        if (leftExclusionRect != appliedLeftExclusionRect || rightExclusionRect != appliedRightExclusionRect) {
+            appliedLeftExclusionRect.set(leftExclusionRect)
+            appliedRightExclusionRect.set(rightExclusionRect)
+            ViewCompat.setSystemGestureExclusionRects(this, listOf(Rect(leftExclusionRect), Rect(rightExclusionRect)))
+        }
     }
 
     private fun recomputeAnchor() {
@@ -504,7 +481,7 @@ class PieOverlayView(
                 return true
             }
         }
-        return super.onTouchEvent(event)
+        return true
     }
 
     private fun enterFocusedRing(ring: CustomRing, sliceIdx: Int, sliceCenterRel: Float) {

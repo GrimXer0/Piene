@@ -329,7 +329,7 @@ class PieneAccessibilityService : AccessibilityService() {
         val thickDp = if (isRight && !h.sameOnBothSides) h.rightThicknessDp else h.thicknessDp
         val heightPct = if (isRight && !h.sameOnBothSides) h.rightHeightPercent else h.heightPercent
 
-        val touchWidthPx = (thickDp.coerceAtLeast(24) * density).toInt()
+        val touchWidthPx = (thickDp.coerceAtLeast(28) * density).toInt()
         val heightPx = (lenDp * density).toInt().coerceAtLeast((44 * density).toInt())
         val yOffsetPx = ((screenH * (heightPct / 100f)) - heightPx / 2f).toInt()
             .coerceIn(0, (screenH - heightPx).coerceAtLeast(0))
@@ -401,7 +401,7 @@ class PieneAccessibilityService : AccessibilityService() {
             WindowManager.LayoutParams.MATCH_PARENT,
             WindowManager.LayoutParams.MATCH_PARENT,
             WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
-            WindowManager.LayoutParams.FLAG_ALT_FOCUSABLE_IM or
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
                 WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
                 WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
             PixelFormat.TRANSLUCENT
