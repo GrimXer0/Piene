@@ -1542,7 +1542,7 @@ class PieOverlayView(
                         effectiveSlice.module == ModuleType.MODES
                     ) prefetchedActiveMode else null
                     if (activeModeNode != null) {
-                        PieCanvasIcons.drawModuleNodeIcon(context, canvas, activeModeNode, ix, iy, effIconSizePx, iconTint)
+                        PieCanvasIcons.drawRadialModuleIcon(context, canvas, activeModeNode, ix, iy, effIconSizePx, iconTint)
                     } else {
                         PieCanvasIcons.drawSliceIcon(context, canvas, effectiveSlice, ix, iy, effIconSizePx, iconTint, ringIconKey)
                     }
