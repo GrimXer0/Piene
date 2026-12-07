@@ -39,6 +39,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.piene.app.engine.ReleaseInfo
 import com.piene.app.model.PieneConfig
 import com.piene.app.ui.components.MainTab
 import com.piene.app.ui.components.PiePreviewOrientation
@@ -49,6 +50,7 @@ import com.piene.app.ui.components.PienePermissionPrompt
 import com.piene.app.ui.components.PienePiePreviewCard
 import com.piene.app.ui.components.PieneScreenHeader
 import com.piene.app.ui.components.PieneSwitch
+import com.piene.app.ui.components.PieneUpdateBanner
 import kotlinx.coroutines.delay
 
 @Composable
@@ -66,7 +68,10 @@ fun HomeScreen(
     onOpenRings: () -> Unit,
     missingPermissionPrompt: PienePermissionPrompt? = null,
     onPromptPermission: (PienePermissionPrompt) -> Unit = {},
-    onDismissPermissionBanner: () -> Unit = {}
+    onDismissPermissionBanner: () -> Unit = {},
+    availableUpdate: ReleaseInfo? = null,
+    onOpenUpdater: () -> Unit = {},
+    onDismissUpdateBanner: () -> Unit = {}
 ) {
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
@@ -139,6 +144,23 @@ fun HomeScreen(
                         else onToggleEnabled(checked)
                     }
                 )
+            }
+        }
+
+        // Non-intrusive GitHub Release update banner when a newer version is available
+        item {
+            AnimatedVisibility(
+                visible = availableUpdate != null,
+                enter = fadeIn() + expandVertically(),
+                exit = fadeOut() + shrinkVertically()
+            ) {
+                availableUpdate?.let { rel ->
+                    PieneUpdateBanner(
+                        release = rel,
+                        onOpenUpdater = onOpenUpdater,
+                        onDismiss = onDismissUpdateBanner
+                    )
+                }
             }
         }
 

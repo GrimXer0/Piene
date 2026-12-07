@@ -58,6 +58,7 @@ import com.piene.app.R
 import com.piene.app.engine.AppAndShortcutRepository
 import com.piene.app.engine.InstalledAppInfo
 import com.piene.app.engine.SheveryStatus
+import com.piene.app.engine.UpdateState
 import com.piene.app.model.AppThemeMode
 import com.piene.app.model.HapticStrength
 import com.piene.app.model.PieneConfig
@@ -90,7 +91,9 @@ fun SettingsScreen(
     onOpenReliabilityScreen: () -> Unit,
     onUpdateSettings: ((SettingsConfig) -> SettingsConfig) -> Unit,
     onExportBackup: () -> Unit,
-    onImportBackup: () -> Unit
+    onImportBackup: () -> Unit,
+    updateState: UpdateState = UpdateState.Idle,
+    onOpenUpdater: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val s = config.settings
@@ -388,10 +391,28 @@ fun SettingsScreen(
         }
 
         item {
+            val updateSubtitle = when (updateState) {
+                is UpdateState.Available -> "Update available: ${updateState.release.tagName}"
+                is UpdateState.Checking -> "Checking GitHub Releases…"
+                is UpdateState.Downloading -> "Downloading update…"
+                is UpdateState.UpToDate -> "Up to date (v${updateState.currentVersion})"
+                is UpdateState.PermissionRequired -> "Install permission needed to finish update"
+                is UpdateState.Error -> "Couldn't check for updates — tap to retry"
+                UpdateState.Idle -> "Check GitHub Releases for the latest build"
+            }
+            PieneActionCardRow(
+                icon = PieneIcons.Refresh,
+                title = "App updates",
+                subtitle = updateSubtitle,
+                onClick = onOpenUpdater
+            )
+        }
+
+        item {
             val versionName = remember(context) {
                 runCatching {
-                    context.packageManager.getPackageInfo(context.packageName, 0).versionName ?: "1.1.3"
-                }.getOrDefault("1.1.3")
+                    context.packageManager.getPackageInfo(context.packageName, 0).versionName ?: "1.0.1"
+                }.getOrDefault("1.0.1")
             }
             PieneActionCardRow(
                 icon = PieneIcons.Info,
@@ -474,7 +495,12 @@ fun SettingsScreen(
                     .padding(horizontal = 20.dp, vertical = 10.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                Text("Piene 1.0.0", style = MaterialTheme.typography.headlineMedium)
+                val aboutVersion = remember(context) {
+                    runCatching {
+                        context.packageManager.getPackageInfo(context.packageName, 0).versionName ?: "1.0.1"
+                    }.getOrDefault("1.0.1")
+                }
+                Text("Piene $aboutVersion", style = MaterialTheme.typography.headlineMedium)
                 Text(
                     "Edge-swipe pie controls built with Kotlin, Jetpack Compose, Material 3 Expressive, Android Accessibility & System Overlay APIs, App Shortcuts XML discovery, and native Shevery-API privilege execution.",
                     style = MaterialTheme.typography.bodyMedium,

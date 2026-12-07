@@ -1,0 +1,328 @@
+package com.piene.app.engine
+
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import android.provider.Settings
+import androidx.core.content.FileProvider
+import com.piene.app.BuildConfig
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.withContext
+import org.json.JSONObject
+import java.io.File
+import java.io.FileOutputStream
+import java.net.HttpURLConnection
+import java.net.URL
+
+data class ReleaseInfo(
+    val tagName: String,
+    val versionName: String,
+    val title: String,
+    val notes: String,
+    val htmlUrl: String,
+    val apkDownloadUrl: String?,
+    val apkFileName: String,
+    val apkSizeBytes: Long
+)
+
+sealed interface UpdateState {
+    data object Idle : UpdateState
+    data object Checking : UpdateState
+    data class UpToDate(val currentVersion: String) : UpdateState
+    data class Available(val release: ReleaseInfo, val currentVersion: String) : UpdateState
+    data class Downloading(
+        val release: ReleaseInfo,
+        val progress: Float,
+        val downloadedBytes: Long,
+        val totalBytes: Long
+    ) : UpdateState
+    data class PermissionRequired(val release: ReleaseInfo) : UpdateState
+    data class Error(val message: String, val releaseUrl: String = AppUpdater.RELEASES_PAGE_URL) : UpdateState
+}
+
+object AppUpdater {
+    const val REPO_OWNER = "GrimXer0"
+    const val REPO_NAME = "Piene"
+    const val LATEST_RELEASE_API = "https://api.github.com/repos/$REPO_OWNER/$REPO_NAME/releases/latest"
+    const val RELEASES_PAGE_URL = "https://github.com/$REPO_OWNER/$REPO_NAME/releases"
+
+    private val _state = MutableStateFlow<UpdateState>(UpdateState.Idle)
+    val state: StateFlow<UpdateState> = _state.asStateFlow()
+
+    fun currentVersionName(context: Context): String {
+        return runCatching {
+            context.packageManager.getPackageInfo(context.packageName, 0).versionName
+        }.getOrNull()?.takeIf { it.isNotBlank() } ?: BuildConfig.VERSION_NAME
+    }
+
+    suspend fun checkForUpdates(context: Context, silent: Boolean = false) {
+        if (_state.value is UpdateState.Checking || _state.value is UpdateState.Downloading) return
+        val currentVersion = currentVersionName(context)
+        if (!silent) {
+            _state.value = UpdateState.Checking
+        }
+
+        val result = withContext(Dispatchers.IO) {
+            fetchLatestRelease(currentVersion)
+        }
+
+        result.onSuccess { release ->
+            if (isNewerVersion(release.versionName, currentVersion)) {
+                _state.value = UpdateState.Available(release, currentVersion)
+            } else if (!silent) {
+                _state.value = UpdateState.UpToDate(currentVersion)
+            }
+        }.onFailure { err ->
+            if (!silent) {
+                _state.value = UpdateState.Error(err.message ?: "Couldn't check GitHub for updates.")
+            }
+        }
+    }
+
+    suspend fun downloadAndInstall(context: Context, release: ReleaseInfo) {
+        if (!context.packageManager.canRequestPackageInstalls()) {
+            _state.value = UpdateState.PermissionRequired(release)
+            openUnknownSourcesSettings(context)
+            return
+        }
+
+        val downloadUrl = release.apkDownloadUrl
+        if (downloadUrl.isNullOrBlank()) {
+            openReleasePage(context, release.htmlUrl)
+            return
+        }
+
+        _state.value = UpdateState.Downloading(
+            release = release,
+            progress = 0f,
+            downloadedBytes = 0L,
+            totalBytes = release.apkSizeBytes
+        )
+
+        val result = withContext(Dispatchers.IO) {
+            downloadApkFile(context, release, downloadUrl)
+        }
+
+        result.onSuccess { apkFile ->
+            _state.value = UpdateState.Available(release, currentVersionName(context))
+            launchApkInstaller(context, apkFile)
+        }.onFailure { err ->
+            _state.value = UpdateState.Error(
+                message = err.message ?: "Failed to download update APK.",
+                releaseUrl = release.htmlUrl
+            )
+        }
+    }
+
+    fun openUnknownSourcesSettings(context: Context) {
+        val intent = Intent(
+            Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+            Uri.parse("package:${context.packageName}")
+        ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        runCatching { context.startActivity(intent) }
+    }
+
+    fun openReleasePage(context: Context, url: String = RELEASES_PAGE_URL) {
+        val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url))
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        runCatching { context.startActivity(intent) }
+    }
+
+    private fun fetchLatestRelease(currentVersion: String): Result<ReleaseInfo> = runCatching {
+        val conn = (URL(LATEST_RELEASE_API).openConnection() as HttpURLConnection).apply {
+            requestMethod = "GET"
+            connectTimeout = 10_000
+            readTimeout = 15_000
+            instanceFollowRedirects = true
+            setRequestProperty("Accept", "application/vnd.github+json")
+            setRequestProperty("X-GitHub-Api-Version", "2022-11-28")
+            setRequestProperty("User-Agent", "Piene-Android/$currentVersion")
+        }
+
+        try {
+            val code = conn.responseCode
+            if (code == 404) {
+                throw IllegalStateException("No public GitHub release found yet.")
+            }
+            if (code == 403) {
+                throw IllegalStateException("GitHub API rate limit reached. Try again later.")
+            }
+            if (code !in 200..299) {
+                throw IllegalStateException("GitHub returned HTTP $code.")
+            }
+
+            val body = conn.inputStream.bufferedReader().use { it.readText() }
+            val json = JSONObject(body)
+            val tagName = json.optString("tag_name", "").trim()
+            if (tagName.isBlank()) {
+                throw IllegalStateException("Latest GitHub release has no version tag.")
+            }
+            val normalizedVersion = tagName.removePrefix("v").removePrefix("V").trim()
+            val title = json.optString("name", "").trim().ifBlank { "Piene $tagName" }
+            val notes = json.optString("body", "").trim()
+            val htmlUrl = json.optString("html_url", RELEASES_PAGE_URL).ifBlank { RELEASES_PAGE_URL }
+
+            var apkUrl: String? = null
+            var apkName = "Piene-$normalizedVersion-release.apk"
+            var apkSize = 0L
+
+            val assets = json.optJSONArray("assets")
+            if (assets != null) {
+                var fallbackUrl: String? = null
+                var fallbackName: String? = null
+                var fallbackSize = 0L
+                for (i in 0 until assets.length()) {
+                    val asset = assets.optJSONObject(i) ?: continue
+                    val name = asset.optString("name", "")
+                    val url = asset.optString("browser_download_url", "")
+                    val size = asset.optLong("size", 0L)
+                    if (name.endsWith(".apk", ignoreCase = true) && url.isNotBlank()) {
+                        if (name.contains("release", ignoreCase = true)) {
+                            apkUrl = url
+                            apkName = name
+                            apkSize = size
+                            break
+                        } else if (fallbackUrl == null) {
+                            fallbackUrl = url
+                            fallbackName = name
+                            fallbackSize = size
+                        }
+                    }
+                }
+                if (apkUrl == null && fallbackUrl != null) {
+                    apkUrl = fallbackUrl
+                    apkName = fallbackName ?: apkName
+                    apkSize = fallbackSize
+                }
+            }
+
+            ReleaseInfo(
+                tagName = tagName,
+                versionName = normalizedVersion,
+                title = title,
+                notes = notes,
+                htmlUrl = htmlUrl,
+                apkDownloadUrl = apkUrl,
+                apkFileName = apkName,
+                apkSizeBytes = apkSize
+            )
+        } finally {
+            conn.disconnect()
+        }
+    }
+
+    private fun downloadApkFile(context: Context, release: ReleaseInfo, downloadUrl: String): Result<File> = runCatching {
+        val updatesDir = File(context.cacheDir, "updates").apply { mkdirs() }
+        // Clean up any stale cached APKs
+        updatesDir.listFiles()?.forEach { runCatching { it.delete() } }
+
+        val safeName = release.apkFileName.replace(Regex("[^A-Za-z0-9._-]"), "_")
+        val tempFile = File(updatesDir, "$safeName.tmp")
+        val finalFile = File(updatesDir, safeName)
+
+        val conn = openFollowingRedirects(downloadUrl, currentVersionName(context))
+        try {
+            val code = conn.responseCode
+            if (code !in 200..299) {
+                throw IllegalStateException("Download failed (HTTP $code).")
+            }
+            val total = conn.contentLengthLong.takeIf { it > 0L } ?: release.apkSizeBytes
+            var downloaded = 0L
+            var lastEmit = 0L
+
+            conn.inputStream.use { input ->
+                FileOutputStream(tempFile).use { output ->
+                    val buffer = ByteArray(16 * 1024)
+                    while (true) {
+                        val read = input.read(buffer)
+                        if (read == -1) break
+                        output.write(buffer, 0, read)
+                        downloaded += read
+                        val now = System.currentTimeMillis()
+                        if (now - lastEmit >= 80L || (total > 0L && downloaded >= total)) {
+                            lastEmit = now
+                            val frac = if (total > 0L) (downloaded.toFloat() / total.toFloat()).coerceIn(0f, 1f) else 0f
+                            _state.value = UpdateState.Downloading(
+                                release = release,
+                                progress = frac,
+                                downloadedBytes = downloaded,
+                                totalBytes = total
+                            )
+                        }
+                    }
+                    output.flush()
+                }
+            }
+
+            if (finalFile.exists()) finalFile.delete()
+            if (!tempFile.renameTo(finalFile)) {
+                tempFile.copyTo(finalFile, overwrite = true)
+                tempFile.delete()
+            }
+            finalFile
+        } finally {
+            conn.disconnect()
+        }
+    }
+
+    private fun openFollowingRedirects(startUrl: String, currentVersion: String): HttpURLConnection {
+        var url = startUrl
+        var redirects = 0
+        while (redirects < 6) {
+            val conn = (URL(url).openConnection() as HttpURLConnection).apply {
+                requestMethod = "GET"
+                connectTimeout = 15_000
+                readTimeout = 30_000
+                instanceFollowRedirects = false
+                setRequestProperty("Accept", "application/octet-stream")
+                setRequestProperty("User-Agent", "Piene-Android/$currentVersion")
+            }
+            val code = conn.responseCode
+            if (code in listOf(301, 302, 303, 307, 308)) {
+                val loc = conn.getHeaderField("Location")
+                conn.disconnect()
+                if (loc.isNullOrBlank()) throw IllegalStateException("Redirect missing Location header.")
+                url = URL(URL(url), loc).toString()
+                redirects++
+            } else {
+                return conn
+            }
+        }
+        throw IllegalStateException("Too many redirects while downloading APK.")
+    }
+
+    private fun launchApkInstaller(context: Context, apkFile: File) {
+        val uri = FileProvider.getUriForFile(
+            context,
+            "${context.packageName}.fileprovider",
+            apkFile
+        )
+        val intent = Intent(Intent.ACTION_VIEW).apply {
+            setDataAndType(uri, "application/vnd.android.package-archive")
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+        context.startActivity(intent)
+    }
+
+    internal fun isNewerVersion(remote: String, current: String): Boolean {
+        val rParts = parseVersionParts(remote)
+        val cParts = parseVersionParts(current)
+        val maxLen = maxOf(rParts.size, cParts.size)
+        for (i in 0 until maxLen) {
+            val r = rParts.getOrElse(i) { 0 }
+            val c = cParts.getOrElse(i) { 0 }
+            if (r != c) return r > c
+        }
+        return false
+    }
+
+    private fun parseVersionParts(raw: String): List<Int> {
+        val cleaned = raw.trim().removePrefix("v").removePrefix("V").substringBefore("-")
+        return cleaned.split(".").map { seg ->
+            seg.takeWhile { it.isDigit() }.toIntOrNull() ?: 0
+        }
+    }
+}

@@ -52,7 +52,9 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import com.piene.app.engine.AppUpdater
 import com.piene.app.engine.SheveryBridge
+import com.piene.app.engine.UpdateState
 import com.piene.app.model.BuiltInAction
 import com.piene.app.model.CustomRing
 import com.piene.app.model.ModuleType
@@ -67,6 +69,7 @@ import com.piene.app.ui.components.PieneFloatingBottomBar
 import com.piene.app.ui.components.PienePermissionKind
 import com.piene.app.ui.components.PienePermissionPrompt
 import com.piene.app.ui.components.PienePermissionRationaleDialog
+import com.piene.app.ui.components.PieneUpdateSheet
 import com.piene.app.ui.screens.HandleScreen
 import com.piene.app.ui.screens.HomeScreen
 import com.piene.app.ui.screens.LookScreen
@@ -210,6 +213,22 @@ private fun PieneAppRoot(
     var ignoringBatteryOpt by remember { mutableStateOf(isBatteryOptIgnored(context)) }
     var pendingPermissionPrompt by remember { mutableStateOf<PienePermissionPrompt?>(null) }
     var homeBannerDismissed by remember { mutableStateOf(false) }
+    val updateState by AppUpdater.state.collectAsState()
+    var showUpdateSheet by remember { mutableStateOf(false) }
+    var updateBannerDismissed by remember { mutableStateOf(false) }
+    val currentVersionName = remember(context) { AppUpdater.currentVersionName(context) }
+
+    // Silent background check against GitHub Releases when opening Piene
+    LaunchedEffect(Unit) {
+        AppUpdater.checkForUpdates(context, silent = true)
+    }
+
+    // Trigger an explicit check whenever the user opens the update sheet while Idle
+    LaunchedEffect(showUpdateSheet) {
+        if (showUpdateSheet && AppUpdater.state.value is UpdateState.Idle) {
+            AppUpdater.checkForUpdates(context, silent = false)
+        }
+    }
 
     // Notification permission launcher on Android 13+
     val notifPermLauncher = rememberLauncherForActivityResult(
@@ -704,7 +723,10 @@ private fun PieneAppRoot(
                     onOpenRings = { showRingsScreen = true },
                     missingPermissionPrompt = if (homeBannerDismissed) null else homeMissingPrompt,
                     onPromptPermission = { pendingPermissionPrompt = it },
-                    onDismissPermissionBanner = { homeBannerDismissed = true }
+                    onDismissPermissionBanner = { homeBannerDismissed = true },
+                    availableUpdate = if (updateBannerDismissed) null else (updateState as? UpdateState.Available)?.release,
+                    onOpenUpdater = { showUpdateSheet = true },
+                    onDismissUpdateBanner = { updateBannerDismissed = true }
                 )
 
                 MainTab.SLICES -> SlicesScreen(
@@ -763,7 +785,9 @@ private fun PieneAppRoot(
                         repo.update { it.copy(settings = transform(it.settings)) }
                     },
                     onExportBackup = { exportLauncher.launch("piene-backup.json") },
-                    onImportBackup = { importLauncher.launch(arrayOf("application/json", "*/*")) }
+                    onImportBackup = { importLauncher.launch(arrayOf("application/json", "*/*")) },
+                    updateState = updateState,
+                    onOpenUpdater = { showUpdateSheet = true }
                 )
             }
         }
@@ -781,6 +805,14 @@ private fun PieneAppRoot(
                 }
             }
         }
+    }
+
+    if (showUpdateSheet) {
+        PieneUpdateSheet(
+            state = updateState,
+            currentVersion = currentVersionName,
+            onDismiss = { showUpdateSheet = false }
+        )
     }
 
     // Unified informative rationale popup shown before opening any Android Settings or system permission prompt
