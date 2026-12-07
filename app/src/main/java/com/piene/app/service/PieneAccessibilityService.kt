@@ -329,7 +329,7 @@ class PieneAccessibilityService : AccessibilityService() {
         val thickDp = if (isRight && !h.sameOnBothSides) h.rightThicknessDp else h.thicknessDp
         val heightPct = if (isRight && !h.sameOnBothSides) h.rightHeightPercent else h.heightPercent
 
-        val touchWidthPx = (thickDp.coerceAtLeast(24) * density).toInt()
+        val touchWidthPx = (thickDp.coerceAtLeast(44) * density).toInt()
         val heightPx = (lenDp * density).toInt().coerceAtLeast((44 * density).toInt())
         val yOffsetPx = ((screenH * (heightPct / 100f)) - heightPx / 2f).toInt()
             .coerceIn(0, (screenH - heightPx).coerceAtLeast(0))
