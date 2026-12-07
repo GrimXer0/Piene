@@ -120,8 +120,7 @@ object ModuleDataProvider {
                     "np_play",
                     if (playing) "Pause" else "Play",
                     if (playing) RadialGlyph.PAUSE else RadialGlyph.PLAY,
-                    isHighlightedDefault = true,
-                    isActive = playing
+                    isHighlightedDefault = true
                 ) {
                     ActionExecutor.executeAction(it, BuiltInAction.MEDIA_PLAY_PAUSE)
                 },
@@ -172,8 +171,7 @@ object ModuleDataProvider {
                 id = "np_play_pause",
                 label = if (isPlaying) "Pause" else "Play",
                 glyph = if (isPlaying) RadialGlyph.PAUSE else RadialGlyph.PLAY,
-                isHighlightedDefault = true,
-                isActive = isPlaying
+                isHighlightedDefault = true
             ) {
                 runCatching {
                     if (isPlaying) controller.transportControls.pause()

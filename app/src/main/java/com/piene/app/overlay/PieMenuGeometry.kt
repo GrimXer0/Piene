@@ -26,7 +26,6 @@ object PieMenuGeometry {
         val idle: Int,
         val active: Int,
         val toggled: Int,
-        val toggledBorder: Int,
         val onIdle: Int,
         val onActive: Int,
         val onToggled: Int
@@ -105,7 +104,6 @@ object PieMenuGeometry {
             idle = withAlpha(baseIdle, idleAlphaMul),
             active = withAlpha(baseActive, activeAlphaMul),
             toggled = withAlpha(baseToggled, idleAlphaMul),
-            toggledBorder = withAlpha(baseActive, idleAlphaMul * 0.42f),
             onIdle = withAlpha(baseOnIdle, idleAlphaMul),
             onActive = withAlpha(baseOnActive, activeAlphaMul),
             onToggled = withAlpha(baseOnToggled, idleAlphaMul)

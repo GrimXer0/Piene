@@ -65,10 +65,6 @@ object ActionExecutor {
         SliceKind.ACTION -> slice.action?.let { isActionActive(context, it) } ?: false
         SliceKind.MODULE -> when (slice.module) {
             ModuleType.MODES -> isAnyModeOrDndActive(context)
-            ModuleType.NOW_PLAYING -> runCatching {
-                val am = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
-                am?.isMusicActive == true
-            }.getOrDefault(false)
             else -> false
         }
         else -> false
@@ -127,10 +123,6 @@ object ActionExecutor {
                     } else {
                         Settings.Secure.getInt(cr, Settings.Secure.LOCATION_MODE, Settings.Secure.LOCATION_MODE_OFF) != Settings.Secure.LOCATION_MODE_OFF
                     }
-                }
-                BuiltInAction.MEDIA_PLAY_PAUSE -> {
-                    val am = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
-                    am?.isMusicActive == true
                 }
                 BuiltInAction.DEV_SHOW_TAPS ->
                     Settings.System.getInt(cr, "show_touches", 0) == 1

@@ -10,6 +10,7 @@ import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.Path
+import android.graphics.Rect
 import android.graphics.RectF
 import android.graphics.Typeface
 import android.media.AudioManager
@@ -22,12 +23,16 @@ import android.os.Vibrator
 import android.os.VibratorManager
 import android.provider.Settings
 import android.view.HapticFeedbackConstants
+import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.SoundEffectConstants
 import android.view.View
 import android.view.animation.AccelerateInterpolator
 import android.view.animation.DecelerateInterpolator
 import android.view.animation.OvershootInterpolator
+import android.window.OnBackInvokedCallback
+import android.window.OnBackInvokedDispatcher
+import androidx.core.view.ViewCompat
 import com.piene.app.MainActivity
 import com.piene.app.engine.ActionExecutor
 import com.piene.app.engine.ModuleDataProvider
@@ -67,11 +72,22 @@ class PieOverlayView(
     private val onSurfaceColor: Int,
     private val onSliceSelected: (PieSliceItem) -> Unit,
     private val onDismissed: () -> Unit,
-    private val onBrightnessPermissionNeeded: (() -> Unit)? = null
+    private val onBrightnessPermissionNeeded: (() -> Unit)? = null,
+    private val blockSystemBack: Boolean = false
 ) : View(context) {
 
     private val density = resources.displayMetrics.density
     private val winLoc = IntArray(2)
+    private val leftExclusionRect = Rect()
+    private val rightExclusionRect = Rect()
+    private var backInvokedCallback: Any? = null
+
+    init {
+        if (blockSystemBack) {
+            isFocusable = true
+            isFocusableInTouchMode = true
+        }
+    }
 
     private var isRightEdge = true
     private var rawAnchorY = 0f
@@ -172,16 +188,63 @@ class PieOverlayView(
         invalidate()
     }
 
+    override fun onAttachedToWindow() {
+        super.onAttachedToWindow()
+        if (blockSystemBack) {
+            requestFocus()
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                val cb = OnBackInvokedCallback {
+                    // Absorb system Back gesture for the entire duration the overlay is open
+                }
+                backInvokedCallback = cb
+                runCatching {
+                    findOnBackInvokedDispatcher()?.registerOnBackInvokedCallback(
+                        OnBackInvokedDispatcher.PRIORITY_OVERLAY,
+                        cb
+                    )
+                }
+            }
+        }
+    }
+
     override fun onDetachedFromWindow() {
+        if (blockSystemBack && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            val cb = backInvokedCallback as? OnBackInvokedCallback
+            if (cb != null) {
+                runCatching { findOnBackInvokedDispatcher()?.unregisterOnBackInvokedCallback(cb) }
+            }
+            backInvokedCallback = null
+        }
         openAnimator?.cancel()
         ringAnimator?.cancel()
         level2Animator?.cancel()
         super.onDetachedFromWindow()
     }
 
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        if (blockSystemBack && event.keyCode == KeyEvent.KEYCODE_BACK) {
+            return true
+        }
+        return super.dispatchKeyEvent(event)
+    }
+
     override fun onLayout(changed: Boolean, left: Int, top: Int, right: Int, bottom: Int) {
         super.onLayout(changed, left, top, right, bottom)
         recomputeAnchor()
+        applyGestureExclusion()
+    }
+
+    private fun applyGestureExclusion() {
+        if (!blockSystemBack || width <= 0 || height <= 0) return
+        val edgeW = (48f * density).toInt().coerceAtMost(width / 2)
+        val maxBandH = (200f * density).toInt().coerceAtMost(height)
+        val halfBand = maxBandH / 2
+        val centerY = anchorY.toInt().coerceIn(halfBand, (height - halfBand).coerceAtLeast(halfBand))
+        val top = (centerY - halfBand).coerceIn(0, (height - maxBandH).coerceAtLeast(0))
+        val bottom = (top + maxBandH).coerceAtMost(height)
+        leftExclusionRect.set(0, top, edgeW, bottom)
+        rightExclusionRect.set(width - edgeW, top, width, bottom)
+        ViewCompat.setSystemGestureExclusionRects(this, listOf(leftExclusionRect, rightExclusionRect))
     }
 
     private fun recomputeAnchor() {
@@ -194,6 +257,7 @@ class PieOverlayView(
         val safeEdgePad = (92f * density).coerceAtMost(effH * 0.20f)
         anchorX = if (isRightEdge) effW.toFloat() else 0f
         anchorY = localAnchorY.coerceIn(safeEdgePad, (effH - safeEdgePad).coerceAtLeast(safeEdgePad))
+        applyGestureExclusion()
     }
 
     fun openAt(rightEdge: Boolean, rawX: Float, rawY: Float, screenW: Int = 0, screenH: Int = 0) {
@@ -1423,11 +1487,7 @@ class PieOverlayView(
                     }
                     canvas.drawPath(path, slicePaint)
 
-                    if (isOn && !isHighlighted) {
-                        borderPaint.color = resolvedColors.toggledBorder
-                        borderPaint.strokeWidth = 1.15f * density
-                        canvas.drawPath(path, borderPaint)
-                    } else if (cust.bevelEnabled) {
+                    if (cust.bevelEnabled) {
                         borderPaint.color = Color.argb((65 * (if (isHighlighted) 1f else mainAlphaMul)).toInt().coerceIn(0, 255), 255, 255, 255)
                         borderPaint.strokeWidth = 1.15f * density
                         canvas.drawPath(path, borderPaint)
@@ -1686,11 +1746,7 @@ class PieOverlayView(
                     else -> colors.idle
                 }
                 canvas.drawPath(path, slicePaint)
-                if (isOn && !isHovered) {
-                    borderPaint.color = colors.toggledBorder
-                    borderPaint.strokeWidth = 1.15f * density
-                    canvas.drawPath(path, borderPaint)
-                } else if (cust.bevelEnabled) {
+                if (cust.bevelEnabled) {
                     borderPaint.color = Color.argb((65 * rp).toInt().coerceIn(0, 255), 255, 255, 255)
                     borderPaint.strokeWidth = 1.15f * density
                     canvas.drawPath(path, borderPaint)
@@ -1823,11 +1879,7 @@ class PieOverlayView(
                     else -> colors.idle
                 }
                 canvas.drawPath(path, slicePaint)
-                if (isOn && !isHovered) {
-                    borderPaint.color = colors.toggledBorder
-                    borderPaint.strokeWidth = 1.15f * density
-                    canvas.drawPath(path, borderPaint)
-                } else if (cust.bevelEnabled) {
+                if (cust.bevelEnabled) {
                     borderPaint.color = Color.argb((65 * l2p).toInt().coerceIn(0, 255), 255, 255, 255)
                     borderPaint.strokeWidth = 1.15f * density
                     canvas.drawPath(path, borderPaint)
@@ -2082,11 +2134,7 @@ class PieOverlayView(
                     else -> colors.idle
                 }
                 canvas.drawPath(path, slicePaint)
-                if (isOn && !isHovered) {
-                    borderPaint.color = colors.toggledBorder
-                    borderPaint.strokeWidth = 1.15f * density
-                    canvas.drawPath(path, borderPaint)
-                } else if (cust.bevelEnabled) {
+                if (cust.bevelEnabled) {
                     borderPaint.color = Color.argb((65 * rp).toInt().coerceIn(0, 255), 255, 255, 255)
                     borderPaint.strokeWidth = 1.15f * density
                     canvas.drawPath(path, borderPaint)
@@ -2191,11 +2239,7 @@ class PieOverlayView(
                     else -> colors.idle
                 }
                 canvas.drawPath(path, slicePaint)
-                if (isOn && !isHovered) {
-                    borderPaint.color = colors.toggledBorder
-                    borderPaint.strokeWidth = 1.15f * density
-                    canvas.drawPath(path, borderPaint)
-                } else if (cust.bevelEnabled) {
+                if (cust.bevelEnabled) {
                     borderPaint.color = Color.argb((65 * alphaMul).toInt().coerceIn(0, 255), 255, 255, 255)
                     borderPaint.strokeWidth = 1.15f * density
                     canvas.drawPath(path, borderPaint)

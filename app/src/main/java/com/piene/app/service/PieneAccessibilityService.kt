@@ -394,13 +394,14 @@ class PieneAccessibilityService : AccessibilityService() {
             surfaceColor = colors.surface,
             onSurfaceColor = colors.onSurface,
             onSliceSelected = { slice -> handleSliceExecution(slice) },
-            onDismissed = { dismissPieOverlay() }
+            onDismissed = { dismissPieOverlay() },
+            blockSystemBack = true
         )
         val lp = WindowManager.LayoutParams(
             WindowManager.LayoutParams.MATCH_PARENT,
             WindowManager.LayoutParams.MATCH_PARENT,
             WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
-            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+            WindowManager.LayoutParams.FLAG_ALT_FOCUSABLE_IM or
                 WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
                 WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
             PixelFormat.TRANSLUCENT

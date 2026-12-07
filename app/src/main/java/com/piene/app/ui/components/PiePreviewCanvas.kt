@@ -857,14 +857,7 @@ fun PienePiePreviewCard(
                             else -> orColors.idle
                         }
                         nc.drawPath(path, slicePaint)
-                        if (isOn && !isHovered) {
-                            borderPaint.shader = null
-                            borderPaint.color = orColors.toggledBorder
-                            borderPaint.strokeWidth = (1.15f * unitPx).coerceAtLeast(0.8f)
-                            nc.drawPath(path, borderPaint)
-                        } else if (bevelPaintOrNull != null) {
-                            nc.drawPath(path, bevelPaintOrNull)
-                        }
+                        if (bevelPaintOrNull != null) nc.drawPath(path, bevelPaintOrNull)
                     }
 
                     val midR = (effInner + effOuter) * 0.5f
@@ -1082,11 +1075,7 @@ fun PienePiePreviewCard(
                         }
                         nc.drawPath(path, slicePaint)
 
-                        if (isOn && !isHighlighted) {
-                            borderPaint.color = colors.toggledBorder
-                            borderPaint.strokeWidth = (1.15f * unitPx).coerceAtLeast(0.8f)
-                            nc.drawPath(path, borderPaint)
-                        } else if (cust.bevelEnabled) {
+                        if (cust.bevelEnabled) {
                             borderPaint.color = AndroidColor.argb(
                                 (72 * if (isHighlighted) 1f else mainAlphaMul).toInt().coerceIn(0, 255),
                                 255, 255, 255
@@ -1386,11 +1375,7 @@ fun PienePiePreviewCard(
                             else -> fanColors.idle
                         }
                         nc.drawPath(path, slicePaint)
-                        if (isSubOn && !isSubActive) {
-                            borderPaint.color = fanColors.toggledBorder
-                            borderPaint.strokeWidth = (1.15f * unitPx).coerceAtLeast(0.8f)
-                            nc.drawPath(path, borderPaint)
-                        } else if (cust.bevelEnabled) {
+                        if (cust.bevelEnabled) {
                             borderPaint.color = AndroidColor.argb((72 * rp).toInt().coerceIn(0, 255), 255, 255, 255)
                             borderPaint.strokeWidth = (1.15f * unitPx).coerceAtLeast(0.8f)
                             nc.drawPath(path, borderPaint)
