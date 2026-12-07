@@ -45,6 +45,7 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -126,6 +127,7 @@ fun AddSliceBottomSheet(
         containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
         contentColor = MaterialTheme.colorScheme.onSurface
     ) {
+        val wellColor = lerp(MaterialTheme.colorScheme.surfaceContainer, Color.Black, 0.10f)
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -154,8 +156,8 @@ fun AddSliceBottomSheet(
                 singleLine = true,
                 shape = RoundedCornerShape(16.dp),
                 colors = OutlinedTextFieldDefaults.colors(
-                    focusedContainerColor = MaterialTheme.colorScheme.surfaceContainerLowest,
-                    unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainerLowest,
+                    focusedContainerColor = wellColor,
+                    unfocusedContainerColor = wellColor,
                     focusedBorderColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.5f),
                     unfocusedBorderColor = Color.Transparent
                 ),
@@ -178,7 +180,7 @@ fun AddSliceBottomSheet(
                             .clip(RoundedCornerShape(999.dp))
                             .background(
                                 if (selected) MaterialTheme.colorScheme.primary
-                                else MaterialTheme.colorScheme.surfaceContainerLowest
+                                else wellColor
                             )
                             .clickable { selectedTab = tab }
                             .padding(horizontal = 14.dp, vertical = 9.dp),
@@ -545,7 +547,7 @@ fun AddSliceBottomSheet(
                                                     modifier = Modifier
                                                         .fillMaxWidth()
                                                         .clip(RoundedCornerShape(16.dp))
-                                                        .background(MaterialTheme.colorScheme.surfaceContainerLowest)
+                                                        .background(wellColor)
                                                         .clickable(enabled = spotsLeft > 0) {
                                                             onPickSlice(
                                                                 PieSliceItem(
@@ -747,6 +749,7 @@ fun RingEditorBottomSheet(
         containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
         contentColor = MaterialTheme.colorScheme.onSurface
     ) {
+        val wellColor = lerp(MaterialTheme.colorScheme.surfaceContainer, Color.Black, 0.10f)
         Column(
             modifier = Modifier
                 .fillMaxWidth()
