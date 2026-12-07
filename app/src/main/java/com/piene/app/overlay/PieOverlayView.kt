@@ -119,6 +119,7 @@ class PieOverlayView(
     private var focusedModule: ModuleType? = null
     private var focusedModuleNodes: List<ModuleDataProvider.RadialModuleNode> = emptyList()
     private var prefetchedCalendarNodes: List<ModuleDataProvider.RadialModuleNode>? = null
+    private var prefetchedNowPlaying: ModuleDataProvider.NowPlayingSnapshot? = null
     private var focusedNowPlaying: ModuleDataProvider.NowPlayingSnapshot? = null
     private var focusedSliceIndex = -1
     private var focusedSliceCenterRel = 0f
@@ -285,9 +286,12 @@ class PieOverlayView(
         draggedUnauthorizedBrightness = false
         lastSliderHapticBucket = -1
 
-        // Refresh Calendar events every time the pie menu opens
+        // Refresh Calendar events & Now Playing snapshot every time the pie menu opens
         prefetchedCalendarNodes = if (config.slices.any { it.kind == SliceKind.MODULE && it.module == ModuleType.CALENDAR }) {
             ModuleDataProvider.getCalendarNodes(context)
+        } else null
+        prefetchedNowPlaying = if (config.slices.any { it.kind == SliceKind.MODULE && it.module == ModuleType.NOW_PLAYING }) {
+            ModuleDataProvider.getNowPlayingSnapshot(context)
         } else null
 
         refreshActiveTileStates()
@@ -573,6 +577,7 @@ class PieOverlayView(
             ModuleType.NOW_PLAYING -> {
                 val snap = ModuleDataProvider.getNowPlayingSnapshot(context)
                 focusedNowPlaying = snap
+                prefetchedNowPlaying = snap
                 focusedModuleNodes = snap.controls
                 nowPlayingSeekFraction = snap.progressFraction
             }
@@ -1488,18 +1493,32 @@ class PieOverlayView(
                 val ringIconKey = if (slice.kind == SliceKind.RING) {
                     config.rings.firstOrNull { it.id == slice.ringId }?.iconKey
                 } else null
-                val npArt = if (isHighlighted && focusedModule == ModuleType.NOW_PLAYING &&
+                val npSnap = if (slice.kind == SliceKind.MODULE &&
+                    slice.module == ModuleType.NOW_PLAYING &&
                     config.nowPlaying.sliceMode == NowPlayingSliceMode.COVER
-                ) focusedNowPlaying?.artwork else null
+                ) {
+                    if (isHighlighted && focusedModule == ModuleType.NOW_PLAYING) {
+                        focusedNowPlaying ?: prefetchedNowPlaying
+                    } else {
+                        prefetchedNowPlaying?.takeIf { it.isPlaying }
+                    }
+                } else null
+                val npArt = npSnap?.artwork
                 if (npArt != null) {
+                    val coverAlphaMul = if (isHighlighted && focusedModule == ModuleType.NOW_PLAYING) {
+                        maxOf(mainAlphaMul, rp)
+                    } else {
+                        mainAlphaMul
+                    }
+                    val coverSizePx = 42f * density * (0.25f + 0.75f * sliceP).coerceIn(0.15f, 1f) * (1f + 0.14f * selSpring)
                     PieCanvasIcons.drawBitmapClippedRoundedRect(
                         canvas = canvas,
                         bitmap = npArt,
                         cx = ix,
                         cy = iy,
-                        size = 42f * density,
-                        cornerRadius = 11f * density,
-                        alpha = (255 * rp).toInt().coerceIn(0, 255)
+                        size = coverSizePx,
+                        cornerRadius = (coverSizePx * 0.26f),
+                        alpha = (255 * coverAlphaMul).toInt().coerceIn(0, 255)
                     )
                 } else {
                     val effectiveSlice = if (isHighlighted && isHoldActionActive && slice.hold != null) {
