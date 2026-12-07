@@ -31,7 +31,8 @@ class EdgeHandleView(
     private val onSwipeOpenPie: (isRightEdge: Boolean, rawX: Float, rawY: Float) -> Unit,
     private val onDragUpdate: (rawX: Float, rawY: Float) -> Unit,
     private val onDragRelease: (rawX: Float, rawY: Float) -> Unit,
-    private val onDragCancel: () -> Unit
+    private val onDragCancel: () -> Unit,
+    private val onPassThroughTap: ((rawX: Float, rawY: Float) -> Unit)? = null
 ) : View(context) {
 
     private val density = resources.displayMetrics.density
@@ -40,6 +41,8 @@ class EdgeHandleView(
 
     private var downRawX = 0f
     private var downRawY = 0f
+    private var downEventTimeMs = 0L
+    private var maxMoveDistSq = 0f
     private var pieOpenedForGesture = false
     private var hideWhilePieOpen = false
     private var handleFadeAlpha = 1f
@@ -73,12 +76,30 @@ class EdgeHandleView(
     }
     private val secondaryPaint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val exclusionRect = Rect()
+    private val appliedExclusionRect = Rect()
 
     fun updateState(newConfig: PieneConfig, newAccent: Int, newOnSurface: Int) {
         this.config = newConfig
         this.accentColor = newAccent
         this.onSurfaceColor = newOnSurface
+        applyGestureExclusion()
         invalidate()
+    }
+
+    override fun onAttachedToWindow() {
+        super.onAttachedToWindow()
+        appliedExclusionRect.setEmpty()
+        applyGestureExclusion()
+    }
+
+    override fun onDetachedFromWindow() {
+        appliedExclusionRect.setEmpty()
+        super.onDetachedFromWindow()
+    }
+
+    override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
+        super.onSizeChanged(w, h, oldw, oldh)
+        applyGestureExclusion()
     }
 
     override fun onLayout(changed: Boolean, left: Int, top: Int, right: Int, bottom: Int) {
@@ -87,9 +108,15 @@ class EdgeHandleView(
     }
 
     private fun applyGestureExclusion() {
-        if (width > 0 && height > 0) {
-            exclusionRect.set(0, 0, width, height)
-            ViewCompat.setSystemGestureExclusionRects(this, listOf(exclusionRect))
+        if (!isAttachedToWindow || width <= 0 || height <= 0) return
+        // Stay strictly within Android's 200dp per-edge exclusion cap so WMS never clips the top
+        val maxBandH = (196f * density).toInt().coerceAtMost(height)
+        val top = ((height - maxBandH) / 2).coerceAtLeast(0)
+        val bottom = (top + maxBandH).coerceAtMost(height)
+        exclusionRect.set(0, top, width, bottom)
+        if (exclusionRect != appliedExclusionRect) {
+            appliedExclusionRect.set(exclusionRect)
+            ViewCompat.setSystemGestureExclusionRects(this, listOf(Rect(exclusionRect)))
         }
     }
 
@@ -105,7 +132,6 @@ class EdgeHandleView(
 
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
-        applyGestureExclusion()
         if (handleFadeAlpha <= 0.01f) return
 
         val h: HandleConfig = config.handle
@@ -123,7 +149,9 @@ class EdgeHandleView(
         outlinePaint.color = Color.argb((alphaInt * 0.45f).toInt().coerceIn(10, 120), 0, 0, 0)
 
         val w = width.toFloat()
-        val hh = height.toFloat()
+        val configuredLenDp = if (isRightEdge && !h.sameOnBothSides) h.rightLengthDp else h.lengthDp
+        val hh = (configuredLenDp * density).coerceIn(44f * density, height.toFloat())
+        val topOffset = (height.toFloat() - hh) / 2f
         val thicknessPx = (if (isRightEdge && !h.sameOnBothSides) h.rightThicknessDp else h.thicknessDp) * density
         val marginPx = 2f * density
         val barWidth = thicknessPx.coerceIn(3f * density, w - marginPx)
@@ -133,6 +161,9 @@ class EdgeHandleView(
         paint.shader = null
         paint.color = drawColor
         paint.style = Paint.Style.FILL
+
+        canvas.save()
+        canvas.translate(0f, topOffset)
 
         when (h.shape) {
             HandleShape.PILL -> {
@@ -247,6 +278,7 @@ class EdgeHandleView(
                 canvas.drawRoundRect(rect, barWidth / 2f, barWidth / 2f, paint)
             }
         }
+        canvas.restore()
     }
 
     private fun pillCenterRawY(): Float {
@@ -260,6 +292,8 @@ class EdgeHandleView(
             MotionEvent.ACTION_DOWN -> {
                 downRawX = event.rawX
                 downRawY = event.rawY
+                downEventTimeMs = event.eventTime
+                maxMoveDistSq = 0f
                 pieOpenedForGesture = false
 
                 val delayMs = config.settings.holdDelayMs
@@ -280,6 +314,8 @@ class EdgeHandleView(
             MotionEvent.ACTION_MOVE -> {
                 val dx = event.rawX - downRawX
                 val dy = event.rawY - downRawY
+                val distSq = dx * dx + dy * dy
+                if (distSq > maxMoveDistSq) maxMoveDistSq = distSq
                 val inwardDx = if (isRightEdge) -dx else dx
                 val triggerPx = (touchSlop * 0.45f).coerceAtLeast(6f * density)
 
@@ -300,6 +336,12 @@ class EdgeHandleView(
                 if (pieOpenedForGesture) {
                     onDragRelease(event.rawX, event.rawY)
                     pieOpenedForGesture = false
+                } else {
+                    val elapsedMs = event.eventTime - downEventTimeMs
+                    val maxTapSlopPx = touchSlop.toFloat()
+                    if (maxMoveDistSq <= maxTapSlopPx * maxTapSlopPx && elapsedMs <= 400L) {
+                        onPassThroughTap?.invoke(event.rawX, event.rawY)
+                    }
                 }
                 return true
             }
@@ -313,6 +355,6 @@ class EdgeHandleView(
                 return true
             }
         }
-        return super.onTouchEvent(event)
+        return true
     }
 }

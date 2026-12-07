@@ -1,6 +1,7 @@
 package com.piene.app.service
 
 import android.accessibilityservice.AccessibilityService
+import android.accessibilityservice.GestureDescription
 import android.app.KeyguardManager
 import android.content.BroadcastReceiver
 import android.content.Context
@@ -10,8 +11,11 @@ import android.content.pm.ActivityInfo
 import android.content.pm.ApplicationInfo
 import android.content.res.Configuration
 import android.graphics.Color
+import android.graphics.Path
 import android.graphics.PixelFormat
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.os.PowerManager
 import android.util.Log
 import android.view.Gravity
@@ -87,7 +91,15 @@ class PieneAccessibilityService : AccessibilityService() {
 
     private var leftHandle: EdgeHandleView? = null
     private var rightHandle: EdgeHandleView? = null
+    private var leftHandleLp: WindowManager.LayoutParams? = null
+    private var rightHandleLp: WindowManager.LayoutParams? = null
     private var pieOverlay: PieOverlayView? = null
+    private var pieOverlayLp: WindowManager.LayoutParams? = null
+    private var makePieTouchableRunnable: Runnable? = null
+
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private var isPassingThroughTap = false
+    private var restoreTouchableRunnable: Runnable? = null
 
     private var currentConfig: PieneConfig = PieneConfig()
     private var lastForegroundPkg: String? = null
@@ -329,8 +341,21 @@ class PieneAccessibilityService : AccessibilityService() {
         val thickDp = if (isRight && !h.sameOnBothSides) h.rightThicknessDp else h.thicknessDp
         val heightPct = if (isRight && !h.sameOnBothSides) h.rightHeightPercent else h.heightPercent
 
-        val touchWidthPx = (thickDp.coerceAtLeast(44) * density).toInt()
-        val heightPx = (lenDp * density).toInt().coerceAtLeast((44 * density).toInt())
+        val sysGestureEdgePx = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            val insets = windowManager.currentWindowMetrics.windowInsets.getInsets(
+                android.view.WindowInsets.Type.systemGestures()
+            )
+            if (isRight) insets.right else insets.left
+        } else {
+            0
+        }
+        val touchWidthPx = maxOf(
+            (thickDp.coerceAtLeast(52) * density).toInt(),
+            sysGestureEdgePx + (6 * density).toInt()
+        )
+        val visualHeightPx = (lenDp * density).toInt().coerceAtLeast((44 * density).toInt())
+        val verticalTouchPadPx = (20 * density).toInt()
+        val heightPx = (visualHeightPx + verticalTouchPadPx * 2).coerceAtMost(screenH)
         val yOffsetPx = ((screenH * (heightPct / 100f)) - heightPx / 2f).toInt()
             .coerceIn(0, (screenH - heightPx).coerceAtLeast(0))
 
@@ -350,8 +375,15 @@ class PieneAccessibilityService : AccessibilityService() {
             x = 0
             y = yOffsetPx
             screenOrientation = ActivityInfo.SCREEN_ORIENTATION_BEHIND
-            layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                fitInsetsTypes = 0
+                layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
+            } else {
+                layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+            }
         }
+
+        if (isRight) rightHandleLp = lp else leftHandleLp = lp
 
         if (existing != null) {
             existing.updateState(cfg, colors.accent, colors.onSurface)
@@ -372,7 +404,8 @@ class PieneAccessibilityService : AccessibilityService() {
             onSwipeOpenPie = { rightEdge, rx, ry -> openPieOverlay(rightEdge, rx, ry) },
             onDragUpdate = { rx, ry -> pieOverlay?.handlePointerMove(rx, ry) },
             onDragRelease = { rx, ry -> pieOverlay?.handlePointerUp(rx, ry) },
-            onDragCancel = { pieOverlay?.closeAnimated() ?: dismissPieOverlay() }
+            onDragCancel = { pieOverlay?.closeAnimated() ?: dismissPieOverlay() },
+            onPassThroughTap = { rx, ry -> passThroughTap(rx, ry) }
         )
         return runCatching {
             windowManager.addView(view, lp)
@@ -396,25 +429,48 @@ class PieneAccessibilityService : AccessibilityService() {
             onSliceSelected = { slice -> handleSliceExecution(slice) },
             onDismissed = { dismissPieOverlay() }
         )
+        // Start with FLAG_NOT_TOUCHABLE so DisplayContent.calculateSystemGestureExclusion()
+        // skips PieOverlayView during frame 1 and keeps EdgeHandleView's already-committed
+        // exclusion rects 100% unobstructed while the edge swipe crosses Android's threshold.
+        // EdgeHandleView owns and forwards the active drag stream anyway.
         val lp = WindowManager.LayoutParams(
             WindowManager.LayoutParams.MATCH_PARENT,
             WindowManager.LayoutParams.MATCH_PARENT,
             WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or
                 WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
                 WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
             PixelFormat.TRANSLUCENT
         ).apply {
             alpha = 1.0f
             screenOrientation = ActivityInfo.SCREEN_ORIENTATION_BEHIND
-            layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                fitInsetsTypes = 0
+                layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
+            } else {
+                layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+            }
         }
         runCatching {
             leftHandle?.setPieOpen(true)
             rightHandle?.setPieOpen(true)
+            view.openAt(isRightEdge, rawX, rawY, screenW, screenH)
             windowManager.addView(view, lp)
             pieOverlay = view
-            view.openAt(isRightEdge, rawX, rawY, screenW, screenH)
+            pieOverlayLp = lp
+
+            makePieTouchableRunnable?.let { mainHandler.removeCallbacks(it) }
+            val enableTouch = Runnable {
+                val activePie = pieOverlay
+                val activeLp = pieOverlayLp
+                if (activePie === view && activeLp != null && activePie.isAttachedToWindow) {
+                    activeLp.flags = activeLp.flags and WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE.inv()
+                    runCatching { windowManager.updateViewLayout(activePie, activeLp) }
+                }
+            }
+            makePieTouchableRunnable = enableTouch
+            mainHandler.postDelayed(enableTouch, 150L)
         }.onFailure { err ->
             Log.e(TAG, "Failed to add PieOverlayView via TYPE_ACCESSIBILITY_OVERLAY", err)
             rightHandle?.setPieOpen(false)
@@ -428,17 +484,85 @@ class PieneAccessibilityService : AccessibilityService() {
     }
 
     private fun dismissPieOverlay() {
+        makePieTouchableRunnable?.let { mainHandler.removeCallbacks(it) }
+        makePieTouchableRunnable = null
         pieOverlay?.let { safeRemoveView(it) }
         pieOverlay = null
+        pieOverlayLp = null
         leftHandle?.setPieOpen(false)
         rightHandle?.setPieOpen(false)
     }
 
+    private fun setHandlesTouchable(touchable: Boolean) {
+        fun updateHandle(handle: EdgeHandleView?, lp: WindowManager.LayoutParams?) {
+            if (handle == null || lp == null || !handle.isAttachedToWindow) return
+            val newFlags = if (touchable) {
+                lp.flags and WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE.inv()
+            } else {
+                lp.flags or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
+            }
+            if (lp.flags != newFlags) {
+                lp.flags = newFlags
+                runCatching { windowManager.updateViewLayout(handle, lp) }
+            }
+        }
+        updateHandle(leftHandle, leftHandleLp)
+        updateHandle(rightHandle, rightHandleLp)
+    }
+
+    private fun restoreHandlesAfterPassThrough() {
+        restoreTouchableRunnable?.let { mainHandler.removeCallbacks(it) }
+        restoreTouchableRunnable = null
+        setHandlesTouchable(true)
+        isPassingThroughTap = false
+    }
+
+    private fun passThroughTap(rawX: Float, rawY: Float) {
+        if (isPassingThroughTap || pieOverlay != null) return
+        isPassingThroughTap = true
+        setHandlesTouchable(false)
+
+        val fallback = Runnable { restoreHandlesAfterPassThrough() }
+        restoreTouchableRunnable = fallback
+        mainHandler.postDelayed(fallback, 260L)
+
+        // Wait briefly so InputDispatcher commits FLAG_NOT_TOUCHABLE before injecting the tap
+        mainHandler.postDelayed({
+            if (!isPassingThroughTap) return@postDelayed
+            val path = Path().apply { moveTo(rawX, rawY) }
+            val stroke = GestureDescription.StrokeDescription(path, 0L, 40L)
+            val gesture = GestureDescription.Builder().addStroke(stroke).build()
+            val dispatched = runCatching {
+                dispatchGesture(
+                    gesture,
+                    object : GestureResultCallback() {
+                        override fun onCompleted(gestureDescription: GestureDescription?) {
+                            restoreHandlesAfterPassThrough()
+                        }
+
+                        override fun onCancelled(gestureDescription: GestureDescription?) {
+                            restoreHandlesAfterPassThrough()
+                        }
+                    },
+                    mainHandler
+                )
+            }.getOrDefault(false)
+            if (!dispatched) {
+                restoreHandlesAfterPassThrough()
+            }
+        }, 35L)
+    }
+
     private fun removeHandles() {
+        restoreTouchableRunnable?.let { mainHandler.removeCallbacks(it) }
+        restoreTouchableRunnable = null
+        isPassingThroughTap = false
         leftHandle?.let { safeRemoveView(it) }
         leftHandle = null
+        leftHandleLp = null
         rightHandle?.let { safeRemoveView(it) }
         rightHandle = null
+        rightHandleLp = null
         _activeHandlesCount.value = 0
     }
 

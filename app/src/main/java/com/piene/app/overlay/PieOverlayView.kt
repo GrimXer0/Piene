@@ -10,6 +10,7 @@ import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.Path
+import android.graphics.Rect
 import android.graphics.RectF
 import android.graphics.Typeface
 import android.media.AudioManager
@@ -28,6 +29,7 @@ import android.view.View
 import android.view.animation.AccelerateInterpolator
 import android.view.animation.DecelerateInterpolator
 import android.view.animation.OvershootInterpolator
+import androidx.core.view.ViewCompat
 import com.piene.app.MainActivity
 import com.piene.app.engine.ActionExecutor
 import com.piene.app.engine.ModuleDataProvider
@@ -72,6 +74,10 @@ class PieOverlayView(
 
     private val density = resources.displayMetrics.density
     private val winLoc = IntArray(2)
+    private val leftExclusionRect = Rect()
+    private val rightExclusionRect = Rect()
+    private val appliedLeftExclusionRect = Rect()
+    private val appliedRightExclusionRect = Rect()
 
     private var isRightEdge = true
     private var rawAnchorY = 0f
@@ -172,16 +178,55 @@ class PieOverlayView(
         invalidate()
     }
 
+    override fun onAttachedToWindow() {
+        super.onAttachedToWindow()
+        appliedLeftExclusionRect.setEmpty()
+        appliedRightExclusionRect.setEmpty()
+        applyGestureExclusion()
+    }
+
     override fun onDetachedFromWindow() {
+        appliedLeftExclusionRect.setEmpty()
+        appliedRightExclusionRect.setEmpty()
         openAnimator?.cancel()
         ringAnimator?.cancel()
         level2Animator?.cancel()
         super.onDetachedFromWindow()
     }
 
+    override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
+        super.onSizeChanged(w, h, oldw, oldh)
+        recomputeAnchor()
+        applyGestureExclusion()
+    }
+
     override fun onLayout(changed: Boolean, left: Int, top: Int, right: Int, bottom: Int) {
         super.onLayout(changed, left, top, right, bottom)
         recomputeAnchor()
+        applyGestureExclusion()
+    }
+
+    private fun applyGestureExclusion() {
+        val effW = if (width > 0) width else fallbackScreenW
+        val effH = if (height > 0) height else fallbackScreenH
+        if (effW <= 0 || effH <= 0) return
+        val edgeW = (80f * density).toInt().coerceAtMost(effW / 2)
+        val maxBandH = (196f * density).toInt().coerceAtMost(effH)
+        val halfBand = maxBandH / 2
+        val targetY = if (rawAnchorY > 0f) (rawAnchorY - winLoc[1]) else anchorY
+        val centerY = targetY.toInt().coerceIn(halfBand, (effH - halfBand).coerceAtLeast(halfBand))
+        val top = (centerY - halfBand).coerceIn(0, (effH - maxBandH).coerceAtLeast(0))
+        val bottom = (top + maxBandH).coerceAtMost(effH)
+        leftExclusionRect.set(0, top, edgeW, bottom)
+        rightExclusionRect.set(effW - edgeW, top, effW, bottom)
+        if (leftExclusionRect != appliedLeftExclusionRect || rightExclusionRect != appliedRightExclusionRect) {
+            appliedLeftExclusionRect.set(leftExclusionRect)
+            appliedRightExclusionRect.set(rightExclusionRect)
+            ViewCompat.setSystemGestureExclusionRects(
+                this,
+                listOf(Rect(leftExclusionRect), Rect(rightExclusionRect))
+            )
+        }
     }
 
     private fun recomputeAnchor() {
@@ -203,6 +248,7 @@ class PieOverlayView(
         fallbackScreenW = screenW
         fallbackScreenH = screenH
         recomputeAnchor()
+        applyGestureExclusion()
 
         hoveredSliceIndex = -1
         hoveredOuterRingIndex = -1
@@ -440,7 +486,7 @@ class PieOverlayView(
                 return true
             }
         }
-        return super.onTouchEvent(event)
+        return true
     }
 
     private fun enterFocusedRing(ring: CustomRing, sliceIdx: Int, sliceCenterRel: Float) {

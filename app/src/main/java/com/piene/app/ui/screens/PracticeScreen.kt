@@ -141,7 +141,7 @@ fun PracticeOverlayScreen(
 
                 val h = config.handle
                 val handleH = (h.lengthDp * density).toInt().coerceAtLeast((56 * density).toInt())
-                val handleW = (h.thicknessDp.coerceAtLeast(44) * density).toInt()
+                val handleW = (h.thicknessDp.coerceAtLeast(52) * density).toInt()
                 val topMargin = ((dm.heightPixels * (h.heightPercent / 100f)) - handleH / 2f).toInt().coerceAtLeast(0)
 
                 // Force visible preview alpha in practice sandbox even if user set 0%
