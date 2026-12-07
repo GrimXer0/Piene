@@ -631,7 +631,7 @@ object ModuleDataProvider {
                 RadialModuleNode(
                     id = "mode_dnd",
                     label = if (dndActive) "Do Not Disturb · On" else "Do Not Disturb",
-                    glyph = if (dndActive) RadialGlyph.MODE_ON else RadialGlyph.MODE_OFF,
+                    glyph = RadialGlyph.MODE_OFF,
                     isHighlightedDefault = dndActive,
                     isActive = dndActive
                 ) { ctx ->

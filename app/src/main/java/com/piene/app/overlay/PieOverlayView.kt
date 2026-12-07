@@ -120,6 +120,8 @@ class PieOverlayView(
     private var focusedModuleNodes: List<ModuleDataProvider.RadialModuleNode> = emptyList()
     private var prefetchedCalendarNodes: List<ModuleDataProvider.RadialModuleNode>? = null
     private var prefetchedNowPlaying: ModuleDataProvider.NowPlayingSnapshot? = null
+    private var prefetchedModesNodes: List<ModuleDataProvider.RadialModuleNode>? = null
+    private var prefetchedActiveMode: ModuleDataProvider.RadialModuleNode? = null
     private var focusedNowPlaying: ModuleDataProvider.NowPlayingSnapshot? = null
     private var focusedSliceIndex = -1
     private var focusedSliceCenterRel = 0f
@@ -286,13 +288,21 @@ class PieOverlayView(
         draggedUnauthorizedBrightness = false
         lastSliderHapticBucket = -1
 
-        // Refresh Calendar events & Now Playing snapshot every time the pie menu opens
+        // Refresh Calendar events, Now Playing & active Mode every time the pie menu opens
         prefetchedCalendarNodes = if (config.slices.any { it.kind == SliceKind.MODULE && it.module == ModuleType.CALENDAR }) {
             ModuleDataProvider.getCalendarNodes(context)
         } else null
         prefetchedNowPlaying = if (config.slices.any { it.kind == SliceKind.MODULE && it.module == ModuleType.NOW_PLAYING }) {
             ModuleDataProvider.getNowPlayingSnapshot(context)
         } else null
+        if (config.slices.any { it.kind == SliceKind.MODULE && it.module == ModuleType.MODES }) {
+            val modes = ModuleDataProvider.getModesNodes(context, config.hiddenModeIds)
+            prefetchedModesNodes = modes
+            prefetchedActiveMode = modes.firstOrNull { it.isActive }
+        } else {
+            prefetchedModesNodes = null
+            prefetchedActiveMode = null
+        }
 
         refreshActiveTileStates()
 
@@ -596,7 +606,10 @@ class PieOverlayView(
             }
             ModuleType.MODES -> {
                 focusedNowPlaying = null
-                focusedModuleNodes = ModuleDataProvider.getModesNodes(context, config.hiddenModeIds)
+                val modes = prefetchedModesNodes ?: ModuleDataProvider.getModesNodes(context, config.hiddenModeIds)
+                prefetchedModesNodes = null
+                prefetchedActiveMode = modes.firstOrNull { it.isActive }
+                focusedModuleNodes = modes
             }
         }
 
@@ -1525,7 +1538,14 @@ class PieOverlayView(
                         slice.hold.toExecutableSlice()
                     } else slice
                     val effIconSizePx = iconSizePx * (0.25f + 0.75f * sliceP).coerceIn(0.15f, 1f) * (1f + 0.14f * selSpring)
-                    PieCanvasIcons.drawSliceIcon(context, canvas, effectiveSlice, ix, iy, effIconSizePx, iconTint, ringIconKey)
+                    val activeModeNode = if (effectiveSlice.kind == SliceKind.MODULE &&
+                        effectiveSlice.module == ModuleType.MODES
+                    ) prefetchedActiveMode else null
+                    if (activeModeNode != null) {
+                        PieCanvasIcons.drawModuleNodeIcon(context, canvas, activeModeNode, ix, iy, effIconSizePx, iconTint)
+                    } else {
+                        PieCanvasIcons.drawSliceIcon(context, canvas, effectiveSlice, ix, iy, effIconSizePx, iconTint, ringIconKey)
+                    }
                 }
 
                 // Centered radial outward chevron on sub-ring & expandable module slices (only when not already expanded!)
@@ -2706,10 +2726,10 @@ class PieOverlayView(
             if (hoveredModuleIndex in focusedModuleNodes.indices) {
                 return focusedModuleNodes[hoveredModuleIndex].label
             }
-            return if (mod == ModuleType.NOW_PLAYING) {
-                focusedNowPlaying?.title?.takeIf { it.isNotBlank() } ?: mod.title
-            } else {
-                mod.title
+            return when (mod) {
+                ModuleType.NOW_PLAYING -> focusedNowPlaying?.title?.takeIf { it.isNotBlank() } ?: mod.title
+                ModuleType.MODES -> prefetchedActiveMode?.label ?: mod.title
+                else -> mod.title
             }
         }
         val ring = focusedRing
@@ -2728,6 +2748,10 @@ class PieOverlayView(
             val slice = config.slices[hoveredSliceIndex]
             if (isHoldActionActive && slice.hold != null) {
                 return slice.hold.label
+            }
+            if (slice.kind == SliceKind.MODULE && slice.module == ModuleType.MODES) {
+                val activeLabel = prefetchedActiveMode?.label
+                if (!activeLabel.isNullOrBlank()) return "$activeLabel ›"
             }
             return if (slice.kind == SliceKind.RING || slice.kind == SliceKind.MODULE) "${slice.label} ›" else slice.label
         }
