@@ -73,7 +73,6 @@ class EdgeHandleView(
     }
     private val secondaryPaint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val exclusionRect = Rect()
-    private val appliedExclusionRect = Rect()
 
     fun updateState(newConfig: PieneConfig, newAccent: Int, newOnSurface: Int) {
         this.config = newConfig
@@ -82,36 +81,15 @@ class EdgeHandleView(
         invalidate()
     }
 
-    override fun onAttachedToWindow() {
-        super.onAttachedToWindow()
-        appliedExclusionRect.setEmpty()
-        applyGestureExclusion()
-    }
-
-    override fun onDetachedFromWindow() {
-        appliedExclusionRect.setEmpty()
-        super.onDetachedFromWindow()
-    }
-
-    override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
-        super.onSizeChanged(w, h, oldw, oldh)
-        applyGestureExclusion()
-    }
-
     override fun onLayout(changed: Boolean, left: Int, top: Int, right: Int, bottom: Int) {
         super.onLayout(changed, left, top, right, bottom)
         applyGestureExclusion()
     }
 
     private fun applyGestureExclusion() {
-        if (!isAttachedToWindow || width <= 0 || height <= 0) return
-        val maxBandH = (196f * density).toInt().coerceAtMost(height)
-        val top = ((height - maxBandH) / 2).coerceAtLeast(0)
-        val bottom = (top + maxBandH).coerceAtMost(height)
-        exclusionRect.set(0, top, width, bottom)
-        if (exclusionRect != appliedExclusionRect) {
-            appliedExclusionRect.set(exclusionRect)
-            ViewCompat.setSystemGestureExclusionRects(this, listOf(Rect(exclusionRect)))
+        if (width > 0 && height > 0) {
+            exclusionRect.set(0, 0, width, height)
+            ViewCompat.setSystemGestureExclusionRects(this, listOf(exclusionRect))
         }
     }
 
@@ -127,6 +105,7 @@ class EdgeHandleView(
 
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
+        applyGestureExclusion()
         if (handleFadeAlpha <= 0.01f) return
 
         val h: HandleConfig = config.handle
@@ -334,6 +313,6 @@ class EdgeHandleView(
                 return true
             }
         }
-        return true
+        return super.onTouchEvent(event)
     }
 }
