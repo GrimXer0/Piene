@@ -315,12 +315,12 @@ class PieOverlayView(
             openProgress = 1f
             invalidate()
         } else {
-            openProgress = 0.05f
+            openProgress = 0f
             val speedScale = (config.look.currentCustomization().motionSpeedPercent / 100f).coerceIn(0.4f, 2f)
-            val durationMs = (240f / speedScale).toLong().coerceIn(85L, 460L)
-            openAnimator = ValueAnimator.ofFloat(0.05f, 1f).apply {
+            val durationMs = (220f / speedScale).toLong().coerceIn(80L, 420L)
+            openAnimator = ValueAnimator.ofFloat(0f, 1f).apply {
                 duration = durationMs
-                interpolator = OvershootInterpolator(1.25f)
+                interpolator = DecelerateInterpolator(1.6f)
                 addUpdateListener {
                     openProgress = it.animatedValue as Float
                     invalidate()
@@ -441,10 +441,10 @@ class PieOverlayView(
         val startRing = ringOpenProgress
         val startL2 = level2OpenProgress
         val speedScale = (config.look.currentCustomization().motionSpeedPercent / 100f).coerceIn(0.4f, 2f)
-        val durationMs = (175f / speedScale).toLong().coerceIn(60L, 320L)
+        val durationMs = (200f / speedScale).toLong().coerceIn(70L, 380L)
         openAnimator = ValueAnimator.ofFloat(1f, 0f).apply {
             duration = durationMs
-            interpolator = AccelerateInterpolator(1.5f)
+            interpolator = AccelerateInterpolator(1.6f)
             addUpdateListener {
                 val frac = it.animatedValue as Float
                 openProgress = startOpen * frac
@@ -1091,17 +1091,19 @@ class PieOverlayView(
             }
         }
 
-        val rawP = openProgress.coerceAtLeast(0f)
+        val fanP = (p / 0.78f).coerceIn(0f, 1f)
         val scale = when (cust.motionStyle) {
-            PieMotionStyle.SCALE -> 0.65f + 0.35f * rawP
-            PieMotionStyle.GATHER -> 1.12f - 0.12f * p
-            PieMotionStyle.FAN -> 0.85f + 0.15f * rawP
-            PieMotionStyle.FADE -> 1f
-            else -> 0.90f + 0.10f * rawP
+            PieMotionStyle.SCALE -> 0.25f + 0.75f * fanP
+            else -> 1f
         }
         val outerR = computeOuterRadiusPx() * scale
         val innerR = computeInnerRadiusPx(outerR)
-        val baseAlphaMul = if (cust.motionStyle == PieMotionStyle.FADE) p else 1f
+        val baseAlphaMul = when (cust.motionStyle) {
+            PieMotionStyle.FADE -> p
+            PieMotionStyle.SCALE -> (fanP / 0.40f).coerceIn(0f, 1f)
+            PieMotionStyle.FAN, PieMotionStyle.SWEEP -> (fanP / 0.25f).coerceIn(0f, 1f)
+            else -> 1f
+        }
         val mainAlphaMul = baseAlphaMul * mainVisAlpha
 
         val theme = config.look.activeTheme
@@ -1129,8 +1131,7 @@ class PieOverlayView(
         PieMenuGeometry.applyShadow(sliderFillPaint, cust.shadowPercent, cust.shadowSoftnessPercent, density, mainAlphaMul)
         PieMenuGeometry.applyShadow(sliderTrackPaint, cust.shadowPercent, cust.shadowSoftnessPercent, density, mainAlphaMul)
 
-        val fanP = (p / 0.78f).coerceIn(0f, 1f)
-        val sliderP = ((p - 0.62f) / 0.38f).coerceIn(0f, 1f)
+        val sliderP = ((p - 0.58f) / 0.42f).coerceIn(0f, 1f)
 
         // Step per-slice & sympathetic wheel spring physics before drawing so every layer bounces in sync!
         val slices = config.slices
@@ -1360,24 +1361,25 @@ class PieOverlayView(
             drawOuterSliders(canvas, outerR + wheelPulsePx * 0.9f, sliderColors, sAlpha, sliderP, cust)
         }
 
-        // 1. Draw main pie slices with full motion choreography!
+        // 1. Draw main pie slices with symmetric open/close motion choreography!
         if (slices.isNotEmpty()) {
+            val fullSpan = computeTotalSpanDeg()
             val fanFrac = when (cust.motionStyle) {
-                PieMotionStyle.FAN -> 0.14f + 0.86f * fanP
-                PieMotionStyle.SWEEP -> 0.20f + 0.80f * fanP
+                PieMotionStyle.FAN -> 0.12f + 0.88f * fanP
+                PieMotionStyle.SWEEP -> 0.08f + 0.92f * fanP
                 else -> 1f
             }
-            val totalSpan = computeTotalSpanDeg() * fanFrac
+            val totalSpan = fullSpan * fanFrac
             val gapDeg = PieMenuGeometry.computeSliceGapDeg(isSolidMerged, cust.sliceGapDp)
             val sliceSweep = ((totalSpan / slices.size) - gapDeg).coerceAtLeast(6f)
-            val startRel = -totalSpan / 2f
+            val startRel = if (cust.motionStyle == PieMotionStyle.SWEEP) -fullSpan / 2f else -totalSpan / 2f
             val cornerR = cust.cornerRadiusDp * density * (0.4f + 0.6f * fanP)
             val iconSizePx = cust.iconSizeDp * density
 
             // For Solid theme: draw one merged, seamless half-ring base behind all slices
             if (isSolidMerged && mainAlphaMul > 0.02f && fanP > 0.02f) {
                 val baseInner = if (cust.motionStyle == PieMotionStyle.FAN) innerR * (0.45f + 0.55f * fanP) else innerR
-                val baseGrow = if (cust.motionStyle == PieMotionStyle.FAN) 0.38f + 0.62f * fanP else 1f
+                val baseGrow = if (cust.motionStyle == PieMotionStyle.FAN) 0.35f + 0.65f * fanP else 1f
                 val baseOuter = baseInner + (outerR - innerR) * baseGrow
                 val solidPath = buildRoundedAnnularSector(
                     cx = anchorX,
@@ -1412,23 +1414,29 @@ class PieOverlayView(
                 val isOn = slice.id in activeSliceIds
                 if (!isHighlighted && mainAlphaMul <= 0.02f) return@forEach
 
-                // Per-slice staggered animation progress for Ripple, Cascade, Flip, Gather, Sweep
+                // Per-slice staggered animation progress for Ripple, Cascade, Flip, Gather
                 val sliceP = when (cust.motionStyle) {
                     PieMotionStyle.RIPPLE -> {
                         val distFromMid = abs(index - midIndex) / midIndex.coerceAtLeast(1f)
-                        ((fanP - distFromMid * 0.30f) / 0.70f).coerceIn(0f, 1f)
+                        ((fanP - distFromMid * 0.32f) / 0.68f).coerceIn(0f, 1f)
                     }
                     PieMotionStyle.CASCADE -> {
                         val order = index.toFloat() / (slices.size - 1).coerceAtLeast(1)
-                        ((fanP - order * 0.35f) / 0.65f).coerceIn(0f, 1f)
+                        ((fanP - order * 0.38f) / 0.62f).coerceIn(0f, 1f)
                     }
                     PieMotionStyle.FLIP -> {
                         val order = index.toFloat() / (slices.size - 1).coerceAtLeast(1)
-                        ((fanP - order * 0.22f) / 0.78f).coerceIn(0f, 1f)
+                        ((fanP - order * 0.24f) / 0.76f).coerceIn(0f, 1f)
                     }
                     else -> fanP
                 }
-                if (sliceP <= 0.02f) return@forEach
+                if (sliceP <= 0.01f) return@forEach
+
+                val sliceAlphaMul = when (cust.motionStyle) {
+                    PieMotionStyle.RIPPLE, PieMotionStyle.CASCADE, PieMotionStyle.GATHER -> sliceP
+                    PieMotionStyle.FLIP -> (sliceP / 0.35f).coerceIn(0f, 1f)
+                    else -> 1f
+                }
 
                 val selSpring = if (index < sliceSelectPos.size) sliceSelectPos[index] else if (isHighlighted) 1f else 0f
                 val nudgeSpring = if (index < sliceNudgePos.size) sliceNudgePos[index] else 0f
@@ -1438,15 +1446,15 @@ class PieOverlayView(
                     isHighlighted && hasFocusedOverlay -> 1.9f * selSpring + 5.5f * rp
                     else -> 1.9f * selSpring.coerceAtLeast(-0.15f)
                 }
-                val flipScale = if (cust.motionStyle == PieMotionStyle.FLIP) (0.25f + 0.75f * sliceP) else 1f
+                val flipScale = if (cust.motionStyle == PieMotionStyle.FLIP) (0.05f + 0.95f * sliceP) else 1f
                 val effSweep = (sliceSweep + expandAng * 2f) * flipScale
                 val relStart = relCenter - effSweep / 2f
                 val canvasStart = relToCanvasAngle(relStart, effSweep)
 
-                val gatherOffset = if (cust.motionStyle == PieMotionStyle.GATHER) (1f - sliceP) * 24f * density else 0f
+                val gatherOffset = if (cust.motionStyle == PieMotionStyle.GATHER) (1f - sliceP) * 34f * density else 0f
                 val radialGrow = when (cust.motionStyle) {
-                    PieMotionStyle.FAN -> 0.38f + 0.62f * sliceP
-                    PieMotionStyle.RIPPLE, PieMotionStyle.CASCADE -> 0.72f + 0.28f * sliceP
+                    PieMotionStyle.FAN -> 0.35f + 0.65f * sliceP
+                    PieMotionStyle.RIPPLE, PieMotionStyle.CASCADE -> 0.18f + 0.82f * sliceP
                     else -> 1f
                 }
 
@@ -1480,15 +1488,23 @@ class PieOverlayView(
                         endEdgeCornerRadius = if (isEdgeAtEnd) edgeCornerR else cornerR
                     )
 
-                    slicePaint.color = when {
+                    val baseSliceColor = when {
                         isHighlighted -> sliceActiveColor
                         isOn -> resolvedColors.toggled
                         else -> sliceIdleColor
                     }
+                    slicePaint.color = if (sliceAlphaMul < 0.995f) {
+                        Color.argb(
+                            (Color.alpha(baseSliceColor) * sliceAlphaMul).toInt().coerceIn(0, 255),
+                            Color.red(baseSliceColor),
+                            Color.green(baseSliceColor),
+                            Color.blue(baseSliceColor)
+                        )
+                    } else baseSliceColor
                     canvas.drawPath(path, slicePaint)
 
                     if (cust.bevelEnabled) {
-                        borderPaint.color = Color.argb((65 * (if (isHighlighted) 1f else mainAlphaMul)).toInt().coerceIn(0, 255), 255, 255, 255)
+                        borderPaint.color = Color.argb((65 * (if (isHighlighted) 1f else mainAlphaMul) * sliceAlphaMul).toInt().coerceIn(0, 255), 255, 255, 255)
                         borderPaint.strokeWidth = 1.15f * density
                         canvas.drawPath(path, borderPaint)
                     }
@@ -1498,11 +1514,19 @@ class PieOverlayView(
                 val rad = Math.toRadians(relToCanvasCenterAngle(relCenter).toDouble())
                 val ix = anchorX + cos(rad).toFloat() * midR
                 val iy = anchorY + sin(rad).toFloat() * midR
-                val iconTint = when {
+                val rawIconTint = when {
                     isHighlighted -> resolvedColors.onActive
                     isOn -> resolvedColors.onToggled
                     else -> resolvedColors.onIdle
                 }
+                val iconTint = if (sliceAlphaMul < 0.995f) {
+                    Color.argb(
+                        (Color.alpha(rawIconTint) * sliceAlphaMul).toInt().coerceIn(0, 255),
+                        Color.red(rawIconTint),
+                        Color.green(rawIconTint),
+                        Color.blue(rawIconTint)
+                    )
+                } else rawIconTint
                 val ringIconKey = if (slice.kind == SliceKind.RING) {
                     config.rings.firstOrNull { it.id == slice.ringId }?.iconKey
                 } else null
@@ -1518,11 +1542,11 @@ class PieOverlayView(
                 } else null
                 val npArt = npSnap?.artwork
                 if (npArt != null) {
-                    val coverAlphaMul = if (isHighlighted && focusedModule == ModuleType.NOW_PLAYING) {
+                    val coverAlphaMul = (if (isHighlighted && focusedModule == ModuleType.NOW_PLAYING) {
                         maxOf(mainAlphaMul, rp)
                     } else {
                         mainAlphaMul
-                    }
+                    }) * sliceAlphaMul
                     val coverSizePx = 42f * density * (0.25f + 0.75f * sliceP).coerceIn(0.15f, 1f) * (1f + 0.14f * selSpring)
                     PieCanvasIcons.drawBitmapClippedRoundedRect(
                         canvas = canvas,
