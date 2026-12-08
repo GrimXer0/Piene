@@ -20,8 +20,8 @@ android {
         applicationId = "com.piene.app"
         minSdk = 29
         targetSdk = 35
-        versionCode = 31
-        versionName = "1.0.3"
+        versionCode = 32
+        versionName = "1.0.4"
 
         vectorDrawables {
             useSupportLibrary = true

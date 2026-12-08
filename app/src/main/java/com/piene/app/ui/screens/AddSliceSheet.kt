@@ -3,6 +3,9 @@ package com.piene.app.ui.screens
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.Orientation
+import androidx.compose.foundation.gestures.draggable
+import androidx.compose.foundation.gestures.rememberDraggableState
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -18,6 +21,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
@@ -49,10 +53,15 @@ import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
 import com.piene.app.engine.AppAndShortcutRepository
 import com.piene.app.engine.AppShortcutGroup
@@ -170,6 +179,10 @@ fun AddSliceBottomSheet(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .draggable(
+                        orientation = Orientation.Vertical,
+                        state = rememberDraggableState { }
+                    )
                     .horizontalScroll(rememberScrollState()),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
@@ -207,12 +220,50 @@ fun AddSliceBottomSheet(
             Spacer(Modifier.height(12.dp))
 
             val q = searchQuery.trim().lowercase()
+            val listState = rememberLazyListState()
+            val sheetScrollGuard = remember(listState) {
+                object : NestedScrollConnection {
+                    private var allowDismissOnThisGesture = false
+
+                    override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
+                        if (source == NestedScrollSource.UserInput && available.y > 0f) {
+                            // Only allow downward drag to reach the sheet when already at the very top
+                            val atTop = listState.firstVisibleItemIndex == 0 &&
+                                listState.firstVisibleItemScrollOffset == 0
+                            allowDismissOnThisGesture = atTop
+                        } else if (available.y < 0f) {
+                            allowDismissOnThisGesture = false
+                        }
+                        return Offset.Zero
+                    }
+
+                    override fun onPostScroll(
+                        consumed: Offset,
+                        available: Offset,
+                        source: NestedScrollSource
+                    ): Offset {
+                        if (available.y > 0f && (!allowDismissOnThisGesture || source != NestedScrollSource.UserInput)) {
+                            return Offset(0f, available.y)
+                        }
+                        return Offset.Zero
+                    }
+
+                    override suspend fun onPostFling(consumed: Velocity, available: Velocity): Velocity {
+                        if (available.y > 0f && !allowDismissOnThisGesture) {
+                            return Velocity(0f, available.y)
+                        }
+                        return Velocity.Zero
+                    }
+                }
+            }
 
             LazyColumn(
+                state = listState,
                 modifier = Modifier
                     .weight(1f)
-                    .fillMaxWidth(),
-                contentPadding = PaddingValues(bottom = 16.dp),
+                    .fillMaxWidth()
+                    .nestedScroll(sheetScrollGuard),
+                contentPadding = PaddingValues(bottom = 24.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 when (selectedTab) {
@@ -444,6 +495,7 @@ fun AddSliceBottomSheet(
                                                     appPackage = app.packageName
                                                 )
                                             )
+                                            onDismiss()
                                         }
                                         .padding(12.dp),
                                     verticalAlignment = Alignment.CenterVertically
@@ -591,26 +643,6 @@ fun AddSliceBottomSheet(
                         }
                     }
                 }
-            }
-
-            // Bottom Done pill button (matching Screenshots 1, 2, 10)
-            Button(
-                onClick = onDismiss,
-                shape = RoundedCornerShape(999.dp),
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = MaterialTheme.colorScheme.primary,
-                    contentColor = MaterialTheme.colorScheme.onPrimary
-                ),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(vertical = 12.dp)
-                    .height(54.dp)
-            ) {
-                Text(
-                    text = "Done",
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.SemiBold
-                )
             }
         }
     }

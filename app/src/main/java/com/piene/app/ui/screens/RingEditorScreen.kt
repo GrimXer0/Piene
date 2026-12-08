@@ -7,7 +7,9 @@ import android.graphics.RectF
 import android.graphics.drawable.Drawable
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -62,6 +64,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
 import com.piene.app.engine.AppAndShortcutRepository
@@ -236,52 +239,123 @@ fun RingEditorScreen(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Box {
+                    val chevronRotation by animateFloatAsState(
+                        targetValue = if (showIconMenu) 180f else 0f,
+                        animationSpec = spring(
+                            dampingRatio = Spring.DampingRatioMediumBouncy,
+                            stiffness = Spring.StiffnessMediumLow
+                        ),
+                        label = "iconChevronRotation"
+                    )
+                    val triggerBg by animateColorAsState(
+                        targetValue = if (showIconMenu) MaterialTheme.colorScheme.primaryContainer
+                        else MaterialTheme.colorScheme.surfaceContainerHigh,
+                        label = "iconTriggerBg"
+                    )
+                    val triggerTint by animateColorAsState(
+                        targetValue = if (showIconMenu) MaterialTheme.colorScheme.onPrimaryContainer
+                        else MaterialTheme.colorScheme.onSurface,
+                        label = "iconTriggerTint"
+                    )
                     Row(
                         modifier = Modifier
-                            .pieneBounceClickable(pressedScale = 0.94f) { showIconMenu = true }
-                            .padding(end = 6.dp),
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(triggerBg)
+                            .pieneBounceClickable(pressedScale = 0.94f) { showIconMenu = !showIconMenu }
+                            .padding(start = 10.dp, end = 8.dp, top = 10.dp, bottom = 10.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Box(
-                            modifier = Modifier
-                                .size(44.dp)
-                                .clip(RoundedCornerShape(13.dp))
-                                .background(MaterialTheme.colorScheme.surfaceContainerHigh),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(
-                                imageVector = ringIconByKey(iconKey),
-                                contentDescription = "Ring icon",
-                                tint = MaterialTheme.colorScheme.onSurface,
-                                modifier = Modifier.size(22.dp)
-                            )
-                        }
+                        Icon(
+                            imageVector = ringIconByKey(iconKey),
+                            contentDescription = "Ring icon",
+                            tint = triggerTint,
+                            modifier = Modifier.size(22.dp)
+                        )
                         Spacer(Modifier.width(4.dp))
                         Icon(
                             imageVector = PieneIcons.ExpandMore,
                             contentDescription = "Pick icon",
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(18.dp)
+                            tint = triggerTint.copy(alpha = 0.78f),
+                            modifier = Modifier
+                                .size(18.dp)
+                                .graphicsLayer { rotationZ = chevronRotation }
                         )
                     }
 
                     DropdownMenu(
                         expanded = showIconMenu,
                         onDismissRequest = { showIconMenu = false },
-                        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh
+                        offset = DpOffset(0.dp, 8.dp),
+                        shape = RoundedCornerShape(24.dp),
+                        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                        tonalElevation = 4.dp,
+                        shadowElevation = 10.dp,
+                        border = BorderStroke(
+                            width = 1.dp,
+                            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
+                        )
                     ) {
-                        RING_ICON_OPTIONS.forEach { (key, label) ->
-                            DropdownMenuItem(
-                                text = { Text(label) },
-                                leadingIcon = {
-                                    Icon(ringIconByKey(key), contentDescription = null)
-                                },
-                                onClick = {
-                                    iconKey = key
-                                    showIconMenu = false
-                                    persist(newIcon = key)
+                        Column(
+                            modifier = Modifier
+                                .width(204.dp)
+                                .padding(horizontal = 8.dp, vertical = 4.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            RING_ICON_OPTIONS.forEach { (key, label) ->
+                                val isSelected = iconKey == key
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(16.dp))
+                                        .background(
+                                            if (isSelected) MaterialTheme.colorScheme.primaryContainer
+                                            else Color.Transparent
+                                        )
+                                        .clickable {
+                                            iconKey = key
+                                            showIconMenu = false
+                                            persist(newIcon = key)
+                                        }
+                                        .padding(horizontal = 10.dp, vertical = 9.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(34.dp)
+                                            .clip(RoundedCornerShape(11.dp))
+                                            .background(
+                                                if (isSelected) MaterialTheme.colorScheme.primary
+                                                else MaterialTheme.colorScheme.surfaceContainerHighest
+                                            ),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Icon(
+                                            imageVector = ringIconByKey(key),
+                                            contentDescription = null,
+                                            tint = if (isSelected) MaterialTheme.colorScheme.onPrimary
+                                            else MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    }
+                                    Spacer(Modifier.width(12.dp))
+                                    Text(
+                                        text = label,
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
+                                        color = if (isSelected) MaterialTheme.colorScheme.onPrimaryContainer
+                                        else MaterialTheme.colorScheme.onSurface,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    if (isSelected) {
+                                        Icon(
+                                            imageVector = PieneIcons.CheckCircle,
+                                            contentDescription = "Selected",
+                                            tint = MaterialTheme.colorScheme.primary,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    }
                                 }
-                            )
+                            }
                         }
                     }
                 }
