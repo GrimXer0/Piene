@@ -535,8 +535,8 @@ private fun playPreviewHaptic(context: Context, strength: HapticStrength) {
         vibrator.areAllPrimitivesSupported(VibrationEffect.Composition.PRIMITIVE_CLICK)
     ) {
         val scale = when (strength) {
-            HapticStrength.LIGHT -> 0.42f
-            HapticStrength.MEDIUM -> 0.72f
+            HapticStrength.LIGHT -> 0.48f
+            HapticStrength.MEDIUM -> 0.82f
             HapticStrength.STRONG -> 1.0f
         }
         VibrationEffect.startComposition()
@@ -545,13 +545,13 @@ private fun playPreviewHaptic(context: Context, strength: HapticStrength) {
     } else {
         VibrationEffect.createOneShot(
             when (strength) {
-                HapticStrength.LIGHT -> 10L
-                HapticStrength.MEDIUM -> 18L
-                HapticStrength.STRONG -> 28L
+                HapticStrength.LIGHT -> 6L
+                HapticStrength.MEDIUM -> 9L
+                HapticStrength.STRONG -> 12L
             },
             when (strength) {
-                HapticStrength.LIGHT -> 80
-                HapticStrength.MEDIUM -> 160
+                HapticStrength.LIGHT -> 110
+                HapticStrength.MEDIUM -> 210
                 HapticStrength.STRONG -> 255
             }
         )

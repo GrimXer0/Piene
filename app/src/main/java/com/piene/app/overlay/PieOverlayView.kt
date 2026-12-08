@@ -2911,36 +2911,30 @@ class PieOverlayView(
             if (vibrator != null && vibrator.hasVibrator()) {
                 val effect: VibrationEffect = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
                     val scale = when (strength) {
-                        HapticStrength.LIGHT -> if (stronger) 0.50f else 0.32f
-                        HapticStrength.MEDIUM -> if (stronger) 0.78f else 0.58f
-                        HapticStrength.STRONG -> if (stronger) 1.0f else 0.85f
+                        HapticStrength.LIGHT -> if (stronger) 0.62f else 0.48f
+                        HapticStrength.MEDIUM -> if (stronger) 0.95f else 0.82f
+                        HapticStrength.STRONG -> 1.0f
                     }
-                    val primitive = if (stronger) {
-                        VibrationEffect.Composition.PRIMITIVE_CLICK
-                    } else {
-                        VibrationEffect.Composition.PRIMITIVE_TICK
-                    }
+                    val primitive = VibrationEffect.Composition.PRIMITIVE_CLICK
                     if (vibrator.areAllPrimitivesSupported(primitive)) {
                         VibrationEffect.startComposition()
                             .addPrimitive(primitive, scale)
                             .compose()
                     } else {
                         val dur = when (strength) {
-                            HapticStrength.LIGHT -> if (stronger) 14L else 8L
-                            HapticStrength.MEDIUM -> if (stronger) 22L else 14L
-                            HapticStrength.STRONG -> if (stronger) 32L else 22L
+                            HapticStrength.LIGHT -> if (stronger) 8L else 6L
+                            HapticStrength.MEDIUM -> if (stronger) 11L else 9L
+                            HapticStrength.STRONG -> if (stronger) 14L else 12L
                         }
                         val amp = when (strength) {
-                            HapticStrength.LIGHT -> if (stronger) 105 else 65
-                            HapticStrength.MEDIUM -> if (stronger) 185 else 130
-                            HapticStrength.STRONG -> if (stronger) 255 else 210
+                            HapticStrength.LIGHT -> if (stronger) 140 else 110
+                            HapticStrength.MEDIUM -> if (stronger) 235 else 210
+                            HapticStrength.STRONG -> 255
                         }
                         VibrationEffect.createOneShot(dur, amp)
                     }
                 } else {
-                    VibrationEffect.createPredefined(
-                        if (stronger) VibrationEffect.EFFECT_CLICK else VibrationEffect.EFFECT_TICK
-                    )
+                    VibrationEffect.createPredefined(VibrationEffect.EFFECT_CLICK)
                 }
 
                 runCatching {
