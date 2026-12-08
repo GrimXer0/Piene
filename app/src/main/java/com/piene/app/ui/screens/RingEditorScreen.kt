@@ -23,9 +23,11 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -286,37 +288,39 @@ fun RingEditorScreen(
                         expanded = showIconMenu,
                         onDismissRequest = { showIconMenu = false },
                         offset = DpOffset(0.dp, 8.dp),
-                        shape = RoundedCornerShape(24.dp),
-                        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-                        tonalElevation = 4.dp,
-                        shadowElevation = 10.dp,
-                        border = BorderStroke(
-                            width = 1.dp,
-                            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
-                        )
+                        shape = RoundedCornerShape(0.dp),
+                        containerColor = Color.Transparent,
+                        tonalElevation = 0.dp,
+                        shadowElevation = 0.dp,
+                        border = null
                     ) {
                         Column(
-                            modifier = Modifier
-                                .width(204.dp)
-                                .padding(horizontal = 8.dp, vertical = 4.dp),
-                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                            modifier = Modifier.width(210.dp),
+                            verticalArrangement = Arrangement.spacedBy(3.dp)
                         ) {
-                            RING_ICON_OPTIONS.forEach { (key, label) ->
+                            RING_ICON_OPTIONS.forEachIndexed { idx, (key, label) ->
                                 val isSelected = iconKey == key
+                                val itemShape = pieneGroupedItemShape(idx, RING_ICON_OPTIONS.size)
                                 Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .clip(RoundedCornerShape(16.dp))
+                                        .clip(itemShape)
                                         .background(
                                             if (isSelected) MaterialTheme.colorScheme.primaryContainer
-                                            else Color.Transparent
+                                            else MaterialTheme.colorScheme.surfaceContainerHigh
+                                        )
+                                        .border(
+                                            width = 1.dp,
+                                            color = if (isSelected) MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)
+                                            else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f),
+                                            shape = itemShape
                                         )
                                         .clickable {
                                             iconKey = key
                                             showIconMenu = false
                                             persist(newIcon = key)
                                         }
-                                        .padding(horizontal = 10.dp, vertical = 9.dp),
+                                        .padding(horizontal = 12.dp, vertical = 10.dp),
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
                                     Box(
@@ -429,11 +433,8 @@ fun RingEditorScreen(
                         }
                     },
                 onTap = {
-                    if (isHighlighted) {
-                        removeCandidate = item
-                    } else {
-                        selectedItemIdx = index
-                    }
+                    selectedItemIdx = index
+                    removeCandidate = item
                 },
                 onDragStart = {
                     draggingItemId = item.id
@@ -507,11 +508,13 @@ fun RingEditorScreen(
             onDismissRequest = { removeCandidate = null },
             sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
             containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
-            contentColor = MaterialTheme.colorScheme.onSurface
+            contentColor = MaterialTheme.colorScheme.onSurface,
+            contentWindowInsets = { WindowInsets(0, 0, 0, 0) }
         ) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .navigationBarsPadding()
                     .padding(horizontal = 20.dp, vertical = 8.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
