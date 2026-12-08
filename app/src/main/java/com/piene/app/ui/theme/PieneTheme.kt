@@ -2,7 +2,9 @@ package com.piene.app.ui.theme
 
 import android.content.Context
 import android.os.Build
+import android.provider.Settings
 import androidx.core.content.ContextCompat
+import org.json.JSONObject
 import androidx.compose.foundation.IndicationNodeFactory
 import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.interaction.InteractionSource
@@ -325,9 +327,44 @@ fun liftDynamicDarkScheme(scheme: ColorScheme): ColorScheme = scheme.copy(
     surfaceContainerHighest = lerp(scheme.surfaceContainerHighest, scheme.onSurface, 0.12f)
 )
 
+private fun readSystemThemeCustomization(context: Context): Pair<PaletteStyle, Int?> {
+    val raw = runCatching {
+        Settings.Secure.getString(context.contentResolver, "theme_customization_overlay_packages")
+    }.getOrNull() ?: return PaletteStyle.TonalSpot to null
+
+    return runCatching {
+        val json = JSONObject(raw)
+        val styleName = json.optString("android.theme.customization.theme_style", "").uppercase()
+        val style = when (styleName) {
+            "TONAL_SPOT" -> PaletteStyle.TonalSpot
+            "VIBRANT" -> PaletteStyle.Vibrant
+            "EXPRESSIVE" -> PaletteStyle.Expressive
+            "SPRITZ", "NEUTRAL" -> PaletteStyle.Neutral
+            "RAINBOW" -> PaletteStyle.Rainbow
+            "FRUIT_SALAD" -> PaletteStyle.FruitSalad
+            "MONOCHROMATIC", "MONOCHROME" -> PaletteStyle.Monochrome
+            "CONTENT" -> PaletteStyle.Content
+            "FIDELITY" -> PaletteStyle.Fidelity
+            else -> PaletteStyle.TonalSpot
+        }
+
+        val paletteHex = json.optString("android.theme.customization.system_palette", "")
+            .trim()
+            .removePrefix("#")
+        val seedArgb = when (paletteHex.length) {
+            6 -> (0xFF000000L or paletteHex.toLong(16)).toInt()
+            8 -> paletteHex.toLong(16).toInt()
+            else -> null
+        }
+
+        style to seedArgb
+    }.getOrDefault(PaletteStyle.TonalSpot to null)
+}
+
 fun resolveM3ExpressiveDynamicScheme(context: Context, isDark: Boolean): ColorScheme {
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-        val seedArgb = runCatching {
+        val (systemStyle, systemSeedArgb) = readSystemThemeCustomization(context)
+        val seedArgb = systemSeedArgb ?: runCatching {
             ContextCompat.getColor(context, android.R.color.system_accent1_500)
         }.getOrNull()
         if (seedArgb != null) {
@@ -336,7 +373,7 @@ fun resolveM3ExpressiveDynamicScheme(context: Context, isDark: Boolean): ColorSc
                     seedColor = Color(seedArgb),
                     isDark = isDark,
                     isAmoled = false,
-                    style = PaletteStyle.Expressive,
+                    style = systemStyle,
                     specVersion = ColorSpec.SpecVersion.SPEC_2025
                 )
             }.getOrElse {
