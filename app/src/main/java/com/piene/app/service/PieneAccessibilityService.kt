@@ -34,7 +34,7 @@ import com.piene.app.model.SliceKind
 import com.piene.app.overlay.EdgeHandleView
 import com.piene.app.overlay.PieOverlayView
 import com.piene.app.ui.theme.PieneSeedPalettes
-import com.piene.app.ui.theme.liftDynamicDarkScheme
+import com.piene.app.ui.theme.resolveM3ExpressiveDynamicScheme
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -277,8 +277,7 @@ class PieneAccessibilityService : AccessibilityService() {
         val seed = PieneSeedPalettes[cfg.settings.seedIndex.coerceIn(0, PieneSeedPalettes.lastIndex)]
         val scheme = when {
             cfg.settings.dynamicTheme && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S -> {
-                if (darkTheme) liftDynamicDarkScheme(dynamicDarkColorScheme(this))
-                else dynamicLightColorScheme(this)
+                resolveM3ExpressiveDynamicScheme(this, darkTheme)
             }
             darkTheme -> seed.dark
             else -> seed.light

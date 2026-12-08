@@ -706,7 +706,7 @@ fun PienePiePreviewCard(
             }
 
             val fanP = (p / 0.78f).coerceIn(0f, 1f)
-            val sliderP = ((p - 0.58f) / 0.42f).coerceIn(0f, 1f)
+            val sliderP = ((p - 0.28f) / 0.72f).coerceIn(0f, 1f)
             val motionScale = when (cust.motionStyle) {
                 PieMotionStyle.SCALE -> 0.25f + 0.75f * fanP
                 else -> 1f
@@ -880,19 +880,9 @@ fun PienePiePreviewCard(
                 }
             }
 
-            // 2. Curved Outer Sliders (Upper, Middle, Lower — exact PieOverlayView pill geometry!)
-            if (metrics.hasSliders && mainAlphaMul > 0.02f && sliderP > 0.01f) {
-                val sAlpha = mainAlphaMul * sliderP
-                val sColors = PieMenuGeometry.resolvePieColors(
-                    style = cust.colorStyle,
-                    accentColor = accent.toArgb(),
-                    onAccentColor = onAccent.toArgb(),
-                    surfaceColor = surface.toArgb(),
-                    onSurfaceColor = onSurface.toArgb(),
-                    idleAlphaMul = sAlpha,
-                    activeAlphaMul = sAlpha,
-                    theme = activeTheme
-                )
+            // 2. Curved Outer Sliders (Upper, Middle, Lower — choreographed with motionStyle!)
+            val effSliderP = if (cust.motionStyle == PieMotionStyle.FADE || cust.motionStyle == PieMotionStyle.SCALE) p else sliderP
+            if (metrics.hasSliders && mainAlphaMul > 0.02f && effSliderP > 0.01f) {
                 val bandPx = cust.sliderBandThicknessDp.coerceIn(24, 56) * unitPx
                 val targetSliderInner = if (activeOuterRing != null) {
                     outerR + 74f * unitPx
@@ -900,16 +890,7 @@ fun PienePiePreviewCard(
                     outerR + 14.5f * unitPx
                 }
                 val hiddenSliderInner = (targetSliderInner - bandPx * 1.15f).coerceAtLeast(8f * unitPx)
-                val sliderInnerR = hiddenSliderInner + (targetSliderInner - hiddenSliderInner) * sliderP
-                val sliderOuterR = sliderInnerR + bandPx * (0.65f + 0.35f * sliderP)
-
-                sliderTrackPaint.color = sColors.idle
-                sliderFillPaint.color = sColors.active
-                thumbPaint.color = sColors.active
-                thumbPaint.strokeWidth = (3.4f * unitPx).coerceAtLeast(1.8f)
-                dotPaint.color = sColors.active
-
-                val sliderBevel: Paint? = bevelPaintOrNull
+                val fullSpan = PieMenuGeometry.computeTotalSpanDeg()
 
                 val sliderLayouts = PieMenuGeometry.computeSliderBandLayouts(
                     top = config.topSlider,
@@ -917,7 +898,95 @@ fun PienePiePreviewCard(
                     bottom = config.bottomSlider,
                     fillLeftToRight = false
                 )
-                sliderLayouts.forEach { band ->
+                val midIdx = (sliderLayouts.size - 1) / 2f
+
+                sliderLayouts.forEachIndexed { idx, band ->
+                    val bandP = when (cust.motionStyle) {
+                        PieMotionStyle.RIPPLE -> {
+                            val dist = if (sliderLayouts.size > 1) abs(idx - midIdx) / midIdx.coerceAtLeast(1f) else 0f
+                            ((effSliderP - dist * 0.28f) / 0.72f).coerceIn(0f, 1f)
+                        }
+                        PieMotionStyle.CASCADE -> {
+                            val order = if (sliderLayouts.size > 1) idx.toFloat() / (sliderLayouts.size - 1) else 0f
+                            ((effSliderP - order * 0.34f) / 0.66f).coerceIn(0f, 1f)
+                        }
+                        PieMotionStyle.FLIP -> {
+                            val order = if (sliderLayouts.size > 1) idx.toFloat() / (sliderLayouts.size - 1) else 0f
+                            ((effSliderP - order * 0.22f) / 0.78f).coerceIn(0f, 1f)
+                        }
+                        else -> effSliderP
+                    }
+                    if (bandP <= 0.01f) return@forEachIndexed
+
+                    val bandAlpha = mainAlphaMul * when (cust.motionStyle) {
+                        PieMotionStyle.FADE -> 1f
+                        PieMotionStyle.FAN, PieMotionStyle.SWEEP -> (bandP / 0.30f).coerceIn(0f, 1f)
+                        PieMotionStyle.SCALE -> (bandP / 0.40f).coerceIn(0f, 1f)
+                        PieMotionStyle.FLIP -> (bandP / 0.35f).coerceIn(0f, 1f)
+                        PieMotionStyle.RIPPLE, PieMotionStyle.CASCADE, PieMotionStyle.GATHER -> bandP
+                    }
+                    if (bandAlpha <= 0.01f) return@forEachIndexed
+
+                    val sColors = PieMenuGeometry.resolvePieColors(
+                        style = cust.colorStyle,
+                        accentColor = accent.toArgb(),
+                        onAccentColor = onAccent.toArgb(),
+                        surfaceColor = surface.toArgb(),
+                        onSurfaceColor = onSurface.toArgb(),
+                        idleAlphaMul = bandAlpha,
+                        activeAlphaMul = bandAlpha,
+                        theme = activeTheme
+                    )
+
+                    val (sliderInnerR, sliderOuterR) = when (cust.motionStyle) {
+                        PieMotionStyle.FADE -> targetSliderInner to (targetSliderInner + bandPx)
+                        PieMotionStyle.SCALE -> {
+                            val thick = bandPx * (0.35f + 0.65f * bandP)
+                            targetSliderInner to (targetSliderInner + thick)
+                        }
+                        PieMotionStyle.GATHER -> {
+                            val offset = (1f - bandP) * 34f * unitPx
+                            (targetSliderInner + offset) to (targetSliderInner + offset + bandPx)
+                        }
+                        else -> {
+                            val curInner = hiddenSliderInner + (targetSliderInner - hiddenSliderInner) * bandP
+                            val curOuter = curInner + bandPx * (0.65f + 0.35f * bandP)
+                            curInner to curOuter
+                        }
+                    }
+
+                    val (animStartRel, animEndRel) = when (cust.motionStyle) {
+                        PieMotionStyle.FAN -> {
+                            val frac = 0.20f + 0.80f * bandP
+                            (band.startRel * frac) to (band.endRel * frac)
+                        }
+                        PieMotionStyle.SWEEP -> {
+                            val anchor = -fullSpan / 2f
+                            val frac = 0.12f + 0.88f * bandP
+                            (anchor + (band.startRel - anchor) * frac) to (anchor + (band.endRel - anchor) * frac)
+                        }
+                        PieMotionStyle.FLIP -> {
+                            val mid = (band.startRel + band.endRel) * 0.5f
+                            val half = (band.endRel - band.startRel) * 0.5f * (0.15f + 0.85f * bandP)
+                            (mid - half) to (mid + half)
+                        }
+                        else -> band.startRel to band.endRel
+                    }
+
+                    sliderTrackPaint.color = sColors.idle
+                    sliderFillPaint.color = sColors.active
+                    thumbPaint.color = sColors.active
+                    thumbPaint.strokeWidth = (3.4f * unitPx).coerceAtLeast(1.8f)
+                    dotPaint.color = sColors.active
+
+                    val sliderBevel: Paint? = if (cust.bevelEnabled) {
+                        borderPaint.apply {
+                            shader = null
+                            color = AndroidColor.argb((72 * bandAlpha).toInt().coerceIn(0, 255), 255, 255, 255)
+                            strokeWidth = (1.15f * unitPx).coerceAtLeast(0.8f)
+                        }
+                    } else null
+
                     val frac = when (band.slot) {
                         PieMenuGeometry.SliderBandSlot.TOP -> topSliderVal
                         PieMenuGeometry.SliderBandSlot.MIDDLE -> middleSliderVal
@@ -931,8 +1000,8 @@ fun PienePiePreviewCard(
                         outerR = sliderOuterR,
                         kind = band.kind,
                         fraction = frac,
-                        startRel = band.startRel,
-                        endRel = band.endRel,
+                        startRel = animStartRel,
+                        endRel = animEndRel,
                         unitPx = unitPx,
                         fillPaint = sliderFillPaint,
                         trackPaint = sliderTrackPaint,

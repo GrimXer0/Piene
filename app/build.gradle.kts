@@ -20,8 +20,8 @@ android {
         applicationId = "com.piene.app"
         minSdk = 29
         targetSdk = 35
-        versionCode = 33
-        versionName = "1.0.5"
+        versionCode = 34
+        versionName = "1.0.6"
 
         vectorDrawables {
             useSupportLibrary = true
@@ -114,6 +114,7 @@ dependencies {
     implementation("androidx.compose.ui:ui-tooling-preview")
     implementation("androidx.compose.material3:material3")
     implementation("androidx.compose.animation:animation")
+    implementation("com.materialkolor:material-kolor:3.0.1")
 
     implementation("androidx.datastore:datastore-preferences:1.1.1")
     implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.7.3")

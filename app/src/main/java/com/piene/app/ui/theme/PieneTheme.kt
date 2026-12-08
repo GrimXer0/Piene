@@ -1,6 +1,8 @@
 package com.piene.app.ui.theme
 
+import android.content.Context
 import android.os.Build
+import androidx.core.content.ContextCompat
 import androidx.compose.foundation.IndicationNodeFactory
 import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.interaction.InteractionSource
@@ -25,6 +27,9 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
+import com.materialkolor.PaletteStyle
+import com.materialkolor.dynamicColorScheme
+import com.materialkolor.dynamiccolor.ColorSpec
 import com.piene.app.model.AppThemeMode
 
 private object NoIndication : IndicationNodeFactory {
@@ -320,6 +325,32 @@ fun liftDynamicDarkScheme(scheme: ColorScheme): ColorScheme = scheme.copy(
     surfaceContainerHighest = lerp(scheme.surfaceContainerHighest, scheme.onSurface, 0.12f)
 )
 
+fun resolveM3ExpressiveDynamicScheme(context: Context, isDark: Boolean): ColorScheme {
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+        val seedArgb = runCatching {
+            ContextCompat.getColor(context, android.R.color.system_accent1_500)
+        }.getOrNull()
+        if (seedArgb != null) {
+            return runCatching {
+                dynamicColorScheme(
+                    seedColor = Color(seedArgb),
+                    isDark = isDark,
+                    isAmoled = false,
+                    style = PaletteStyle.Expressive,
+                    specVersion = ColorSpec.SpecVersion.SPEC_2025
+                )
+            }.getOrElse {
+                if (isDark) liftDynamicDarkScheme(dynamicDarkColorScheme(context))
+                else dynamicLightColorScheme(context)
+            }
+        }
+        return if (isDark) liftDynamicDarkScheme(dynamicDarkColorScheme(context))
+        else dynamicLightColorScheme(context)
+    }
+    val fallback = PieneSeedPalettes[3]
+    return if (isDark) fallback.dark else fallback.light
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun PieneTheme(
@@ -338,8 +369,7 @@ fun PieneTheme(
     val palette = PieneSeedPalettes[seedIndex.coerceIn(0, PieneSeedPalettes.lastIndex)]
     val colorScheme = when {
         dynamicTheme && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S -> {
-            if (darkTheme) liftDynamicDarkScheme(dynamicDarkColorScheme(context))
-            else dynamicLightColorScheme(context)
+            resolveM3ExpressiveDynamicScheme(context, darkTheme)
         }
         darkTheme -> palette.dark
         else -> palette.light

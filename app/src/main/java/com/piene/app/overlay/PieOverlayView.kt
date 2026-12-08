@@ -1131,7 +1131,7 @@ class PieOverlayView(
         PieMenuGeometry.applyShadow(sliderFillPaint, cust.shadowPercent, cust.shadowSoftnessPercent, density, mainAlphaMul)
         PieMenuGeometry.applyShadow(sliderTrackPaint, cust.shadowPercent, cust.shadowSoftnessPercent, density, mainAlphaMul)
 
-        val sliderP = ((p - 0.58f) / 0.42f).coerceIn(0f, 1f)
+        val sliderP = ((p - 0.28f) / 0.72f).coerceIn(0f, 1f)
 
         // Step per-slice & sympathetic wheel spring physics before drawing so every layer bounces in sync!
         val slices = config.slices
@@ -1345,20 +1345,10 @@ class PieOverlayView(
             drawOuterRing(canvas, activeOuterRing, outerR + wheelPulsePx * 1.15f, orColors, orAlpha, sliderP, cust, isSolidMerged)
         }
 
-        // 0b. Outer curved sliders drawn BEHIND the fan so they emerge from behind the expanded fan!
-        if (hasAnySlider() && mainAlphaMul > 0.02f && sliderP > 0.01f) {
-            val sAlpha = mainAlphaMul * sliderP
-            val sliderColors = PieMenuGeometry.resolvePieColors(
-                style = cust.colorStyle,
-                accentColor = accentColor,
-                onAccentColor = onAccentColor,
-                surfaceColor = surfaceColor,
-                onSurfaceColor = onSurfaceColor,
-                idleAlphaMul = sAlpha,
-                activeAlphaMul = sAlpha,
-                theme = theme
-            )
-            drawOuterSliders(canvas, outerR + wheelPulsePx * 0.9f, sliderColors, sAlpha, sliderP, cust)
+        // 0b. Outer curved sliders drawn BEHIND the fan so they animate in sync with the chosen motion style!
+        val effSliderP = if (cust.motionStyle == PieMotionStyle.FADE || cust.motionStyle == PieMotionStyle.SCALE) p else sliderP
+        if (hasAnySlider() && mainAlphaMul > 0.02f && effSliderP > 0.01f) {
+            drawOuterSliders(canvas, outerR + wheelPulsePx * 0.9f, mainAlphaMul, effSliderP, cust, theme)
         }
 
         // 1. Draw main pie slices with symmetric open/close motion choreography!
@@ -2307,30 +2297,15 @@ class PieOverlayView(
     private fun drawOuterSliders(
         canvas: Canvas,
         mainOuterR: Float,
-        colors: PieMenuGeometry.PieResolvedColors,
-        alphaMul: Float,
+        parentAlphaMul: Float,
         emergeProgress: Float = 1f,
-        cust: ThemeCustomization
+        cust: ThemeCustomization,
+        theme: PieThemeId
     ) {
         val bandThicknessPx = cust.sliderBandThicknessDp.coerceIn(24, 56) * density
         val targetInnerR = computeSliderBaseInnerR(mainOuterR)
         val hiddenInnerR = (targetInnerR - bandThicknessPx * 1.15f).coerceAtLeast(10f * density)
-        val sliderInnerR = hiddenInnerR + (targetInnerR - hiddenInnerR) * emergeProgress
-        val sliderOuterR = sliderInnerR + bandThicknessPx * (0.65f + 0.35f * emergeProgress)
-
-        sliderTrackPaint.color = colors.idle
-        sliderFillPaint.color = colors.active
-        thumbPaint.color = colors.active
-        thumbPaint.strokeWidth = 3.4f * density
-        dotPaint.color = colors.active
-
-        val sliderBevel: Paint? = if (cust.bevelEnabled) {
-            borderPaint.apply {
-                shader = null
-                color = Color.argb((65 * alphaMul).toInt().coerceIn(0, 255), 255, 255, 255)
-                strokeWidth = 1.15f * density
-            }
-        } else null
+        val fullSpan = computeTotalSpanDeg()
 
         val layouts = PieMenuGeometry.computeSliderBandLayouts(
             top = config.topSlider,
@@ -2338,7 +2313,95 @@ class PieOverlayView(
             bottom = config.bottomSlider,
             fillLeftToRight = false
         )
-        layouts.forEach { band ->
+        val midIdx = (layouts.size - 1) / 2f
+
+        layouts.forEachIndexed { idx, band ->
+            val bandP = when (cust.motionStyle) {
+                PieMotionStyle.RIPPLE -> {
+                    val dist = if (layouts.size > 1) abs(idx - midIdx) / midIdx.coerceAtLeast(1f) else 0f
+                    ((emergeProgress - dist * 0.28f) / 0.72f).coerceIn(0f, 1f)
+                }
+                PieMotionStyle.CASCADE -> {
+                    val order = if (layouts.size > 1) idx.toFloat() / (layouts.size - 1) else 0f
+                    ((emergeProgress - order * 0.34f) / 0.66f).coerceIn(0f, 1f)
+                }
+                PieMotionStyle.FLIP -> {
+                    val order = if (layouts.size > 1) idx.toFloat() / (layouts.size - 1) else 0f
+                    ((emergeProgress - order * 0.22f) / 0.78f).coerceIn(0f, 1f)
+                }
+                else -> emergeProgress
+            }
+            if (bandP <= 0.01f) return@forEachIndexed
+
+            val bandAlpha = parentAlphaMul * when (cust.motionStyle) {
+                PieMotionStyle.FADE -> 1f // parentAlphaMul already carries fade p
+                PieMotionStyle.FAN, PieMotionStyle.SWEEP -> (bandP / 0.30f).coerceIn(0f, 1f)
+                PieMotionStyle.SCALE -> (bandP / 0.40f).coerceIn(0f, 1f)
+                PieMotionStyle.FLIP -> (bandP / 0.35f).coerceIn(0f, 1f)
+                PieMotionStyle.RIPPLE, PieMotionStyle.CASCADE, PieMotionStyle.GATHER -> bandP
+            }
+            if (bandAlpha <= 0.01f) return@forEachIndexed
+
+            val bandColors = PieMenuGeometry.resolvePieColors(
+                style = cust.colorStyle,
+                accentColor = accentColor,
+                onAccentColor = onAccentColor,
+                surfaceColor = surfaceColor,
+                onSurfaceColor = onSurfaceColor,
+                idleAlphaMul = bandAlpha,
+                activeAlphaMul = bandAlpha,
+                theme = theme
+            )
+
+            val (sliderInnerR, sliderOuterR) = when (cust.motionStyle) {
+                PieMotionStyle.FADE -> targetInnerR to (targetInnerR + bandThicknessPx)
+                PieMotionStyle.SCALE -> {
+                    val thick = bandThicknessPx * (0.35f + 0.65f * bandP)
+                    targetInnerR to (targetInnerR + thick)
+                }
+                PieMotionStyle.GATHER -> {
+                    val offset = (1f - bandP) * 34f * density
+                    (targetInnerR + offset) to (targetInnerR + offset + bandThicknessPx)
+                }
+                else -> {
+                    val curInner = hiddenInnerR + (targetInnerR - hiddenInnerR) * bandP
+                    val curOuter = curInner + bandThicknessPx * (0.65f + 0.35f * bandP)
+                    curInner to curOuter
+                }
+            }
+
+            val (animStartRel, animEndRel) = when (cust.motionStyle) {
+                PieMotionStyle.FAN -> {
+                    val frac = 0.20f + 0.80f * bandP
+                    (band.startRel * frac) to (band.endRel * frac)
+                }
+                PieMotionStyle.SWEEP -> {
+                    val anchor = -fullSpan / 2f
+                    val frac = 0.12f + 0.88f * bandP
+                    (anchor + (band.startRel - anchor) * frac) to (anchor + (band.endRel - anchor) * frac)
+                }
+                PieMotionStyle.FLIP -> {
+                    val mid = (band.startRel + band.endRel) * 0.5f
+                    val half = (band.endRel - band.startRel) * 0.5f * (0.15f + 0.85f * bandP)
+                    (mid - half) to (mid + half)
+                }
+                else -> band.startRel to band.endRel
+            }
+
+            sliderTrackPaint.color = bandColors.idle
+            sliderFillPaint.color = bandColors.active
+            thumbPaint.color = bandColors.active
+            thumbPaint.strokeWidth = 3.4f * density
+            dotPaint.color = bandColors.active
+
+            val sliderBevel: Paint? = if (cust.bevelEnabled) {
+                borderPaint.apply {
+                    shader = null
+                    color = Color.argb((65 * bandAlpha).toInt().coerceIn(0, 255), 255, 255, 255)
+                    strokeWidth = 1.15f * density
+                }
+            } else null
+
             val value = when (band.slot) {
                 PieMenuGeometry.SliderBandSlot.TOP -> topSliderValue
                 PieMenuGeometry.SliderBandSlot.MIDDLE -> middleSliderValue
@@ -2352,16 +2415,16 @@ class PieOverlayView(
                 outerR = sliderOuterR,
                 kind = band.kind,
                 fraction = value,
-                startRel = band.startRel,
-                endRel = band.endRel,
+                startRel = animStartRel,
+                endRel = animEndRel,
                 unitPx = density,
                 fillPaint = sliderFillPaint,
                 trackPaint = sliderTrackPaint,
                 thumbPaint = thumbPaint,
                 dotPaint = dotPaint,
                 bevelPaint = sliderBevel,
-                activeIconTint = colors.onActive,
-                idleIconTint = colors.onIdle,
+                activeIconTint = bandColors.onActive,
+                idleIconTint = bandColors.onIdle,
                 relToCanvasCenter = ::relToCanvasCenterAngle
             )
         }
