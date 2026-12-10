@@ -349,11 +349,11 @@ class PieneAccessibilityService : AccessibilityService() {
             0
         }
         val touchWidthPx = maxOf(
-            (thickDp.coerceAtLeast(52) * density).toInt(),
-            sysGestureEdgePx + (6 * density).toInt()
+            (thickDp.coerceAtLeast(24) * density).toInt(),
+            sysGestureEdgePx.coerceAtMost((32 * density).toInt())
         )
         val visualHeightPx = (lenDp * density).toInt().coerceAtLeast((44 * density).toInt())
-        val verticalTouchPadPx = (20 * density).toInt()
+        val verticalTouchPadPx = (8 * density).toInt()
         val heightPx = (visualHeightPx + verticalTouchPadPx * 2).coerceAtMost(screenH)
         val yOffsetPx = ((screenH * (heightPct / 100f)) - heightPx / 2f).toInt()
             .coerceIn(0, (screenH - heightPx).coerceAtLeast(0))
