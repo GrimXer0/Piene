@@ -22,6 +22,8 @@ import android.os.VibrationEffect
 import android.os.Vibrator
 import android.os.VibratorManager
 import android.provider.Settings
+import android.text.TextPaint
+import android.text.TextUtils
 import android.view.HapticFeedbackConstants
 import android.view.MotionEvent
 import android.view.SoundEffectConstants
@@ -93,6 +95,9 @@ class PieOverlayView(
     private var hoveredOuterRingIndex = -1
     private var isHoldActionActive = false
     private var holdSwitchRunnable: Runnable? = null
+    private var hoverOpenRunnable: Runnable? = null
+    private var lastLocalX: Float = 0f
+    private var lastLocalY: Float = 0f
 
     // Per-slice spring physics for snappy selection pop & neighbor bounce-away
     private val sliceSelectPos = FloatArray(10)
@@ -467,12 +472,38 @@ class PieOverlayView(
     private fun cancelHoldSwitch() {
         holdSwitchRunnable?.let { removeCallbacks(it) }
         holdSwitchRunnable = null
+        hoverOpenRunnable?.let { removeCallbacks(it) }
+        hoverOpenRunnable = null
         isHoldActionActive = false
     }
 
     private fun scheduleHoldSwitch(sliceIndex: Int) {
         cancelHoldSwitch()
         val slice = config.slices.getOrNull(sliceIndex) ?: return
+        if (config.settings.inPlaceSubRings && (slice.kind == SliceKind.RING || (slice.kind == SliceKind.MODULE && slice.module != null))) {
+            val r = Runnable {
+                if (hoveredSliceIndex == sliceIndex && focusedRing == null && focusedModule == null && activeSlider == null) {
+                    val centerRel = computeSliceCenterRel(sliceIndex)
+                    if (slice.kind == SliceKind.RING) {
+                        val targetRing = config.rings.firstOrNull { it.id == slice.ringId }
+                        if (targetRing != null && targetRing.items.isNotEmpty()) {
+                            performTickHaptic(stronger = true)
+                            enterFocusedRing(targetRing, sliceIndex, centerRel)
+                            evaluateHitTest(lastLocalX, lastLocalY)
+                            invalidate()
+                        }
+                    } else if (slice.kind == SliceKind.MODULE && slice.module != null) {
+                        performTickHaptic(stronger = true)
+                        enterFocusedModule(slice.module, sliceIndex, centerRel)
+                        evaluateHitTest(lastLocalX, lastLocalY)
+                        invalidate()
+                    }
+                }
+            }
+            hoverOpenRunnable = r
+            postDelayed(r, 250L)
+            return
+        }
         if (slice.hold == null || slice.kind == SliceKind.RING || slice.kind == SliceKind.MODULE) return
         val r = Runnable {
             if (hoveredSliceIndex == sliceIndex && focusedRing == null && focusedModule == null && activeSlider == null) {
@@ -716,11 +747,18 @@ class PieOverlayView(
         level2OpenProgress = 0f
     }
 
-    private fun computeNodeFanLayout(count: Int, centerRelInput: Float): Triple<Float, Float, Float> {
+    private fun computeNodeFanLayout(count: Int, centerRelInput: Float, isLevel2: Boolean = false): Triple<Float, Float, Float> {
         val safeCount = count.coerceAtLeast(1)
         val isSolid = config.look.activeTheme == PieThemeId.SOLID
         val gapDeg = if (isSolid) 0f else {
             PieMenuGeometry.computeSliceGapDeg(false, config.look.currentCustomization().sliceGapDp).coerceAtMost(4.5f)
+        }
+        if (config.settings.inPlaceSubRings && !isLevel2) {
+            val fullSpan = computeTotalSpanDeg()
+            val totalSpan = minOf(fullSpan, safeCount * 38f + (safeCount - 1) * gapDeg)
+            val perTile = ((totalSpan - (safeCount - 1) * gapDeg) / safeCount).coerceAtLeast(14f)
+            val startRel = -totalSpan / 2f
+            return Triple(startRel, perTile, gapDeg)
         }
         val maxTotalSpan = if (safeCount <= 3) 64f else if (safeCount <= 5) 98f else 132f
         val perTile = (18.2f).coerceAtMost((maxTotalSpan / safeCount) - gapDeg).coerceAtLeast(13.5f)
@@ -742,16 +780,16 @@ class PieOverlayView(
     }
 
     private fun computeOuterRingRadii(mainOuterR: Float): Pair<Float, Float> {
-        val inner = mainOuterR + 12f * density
-        val outer = inner + 52f * density
+        val inner = mainOuterR + 6f * density
+        val outer = inner + 44f * density
         return inner to outer
     }
 
     private fun computeSliderBaseInnerR(mainOuterR: Float): Float {
         return if (resolveActiveOuterRing() != null) {
-            computeOuterRingRadii(mainOuterR).second + 10f * density
+            computeOuterRingRadii(mainOuterR).second + 6f * density
         } else {
-            mainOuterR + 14.5f * density
+            mainOuterR + 8f * density
         }
     }
 
@@ -782,6 +820,13 @@ class PieOverlayView(
         val gapDeg = if (isSolid) 0f else {
             PieMenuGeometry.computeSliceGapDeg(false, config.look.currentCustomization().sliceGapDp).coerceAtMost(4.5f)
         }
+        if (config.settings.inPlaceSubRings) {
+            val fullSpan = computeTotalSpanDeg()
+            val totalSpan = minOf(fullSpan, count * 38f + (count - 1) * gapDeg)
+            val perTile = ((totalSpan - (count - 1) * gapDeg) / count).coerceAtLeast(14f)
+            val startRel = -totalSpan / 2f
+            return Triple(startRel, perTile, gapDeg)
+        }
         val maxTotalSpan = if (count <= 3) 64f else if (count <= 5) 98f else 132f
         val perTile = (18.2f).coerceAtMost((maxTotalSpan / count) - gapDeg).coerceAtLeast(13.5f)
         val totalSpan = count * perTile + (count - 1) * gapDeg
@@ -790,11 +835,14 @@ class PieOverlayView(
     }
 
     private fun evaluateHitTest(px: Float, py: Float) {
+        lastLocalX = px
+        lastLocalY = py
         val dx = px - anchorX
         val dy = py - anchorY
         val dist = hypot(dx, dy)
         val outerR = computeOuterRadiusPx()
         val innerR = computeInnerRadiusPx(outerR)
+        val inPlace = config.settings.inPlaceSubRings
 
         val inwardX = if (isRightEdge) -dx else dx
         val relAngleDeg = Math.toDegrees(atan2(dy.toDouble(), inwardX.toDouble())).toFloat()
@@ -802,30 +850,32 @@ class PieOverlayView(
         // 1a. If ANY focused radial module is open:
         val mod = focusedModule
         if (mod != null) {
-            if (dist < outerR - 8f * density) {
+            val exitR = if (inPlace) innerR * 0.92f else outerR - 8f * density
+            if (dist < exitR) {
                 exitFocusedModule()
                 evaluateHitTest(px, py)
                 return
             }
-            if (dist < outerR + 10f * density) {
+            if (!inPlace && dist < outerR + 10f * density) {
                 hoveredModuleIndex = -1
                 isSeekingNowPlaying = false
                 if (focusedLevel2Nodes.isNotEmpty()) clearLevel2Immediate()
                 return
             }
 
-            val level1OuterR = outerR + 83f * density
+            val level1OuterR = if (inPlace) outerR else outerR + 83f * density
             val flick = config.settings.flickToSelect
             // Level 2A: Now Playing curved outer seek bar
-            val seekMaxDist = if (flick) Float.MAX_VALUE else outerR + 140f * density
+            val seekMinDist = if (inPlace) level1OuterR + 6f * density else level1OuterR + 4f * density
+            val seekMaxDist = if (flick) Float.MAX_VALUE else if (inPlace) outerR + 64f * density else outerR + 140f * density
             if (mod == ModuleType.NOW_PLAYING &&
                 config.nowPlaying.seekStyle != NowPlayingSeekStyle.OFF &&
-                dist >= level1OuterR + 4f * density &&
+                dist >= seekMinDist &&
                 dist <= seekMaxDist
             ) {
                 isSeekingNowPlaying = true
                 hoveredModuleIndex = -1
-                val seekCenter = focusedSliceCenterRel.coerceIn(-40f, 40f)
+                val seekCenter = if (inPlace) 0f else focusedSliceCenterRel.coerceIn(-40f, 40f)
                 val seekHalfSpan = 42f
                 // Bottom (+seekHalfSpan) = 0%, Top (-seekHalfSpan) = 100% (matching Sensu's 1:28 bottom -> 3:34 top!)
                 val frac = (((seekCenter + seekHalfSpan) - relAngleDeg) / (seekHalfSpan * 2f)).coerceIn(0f, 1f)
@@ -841,7 +891,7 @@ class PieOverlayView(
 
             // Level 2B: Second expandable radial ring (e.g. Calendar event -> Directions / Join / Open / Share)
             if (focusedLevel2Nodes.isNotEmpty()) {
-                val l2OuterR = outerR + 148f * density
+                val l2OuterR = if (inPlace) outerR + 68f * density else outerR + 148f * density
                 if (dist < level1OuterR - 4f * density) {
                     clearLevel2Immediate()
                 } else if (!flick && dist > l2OuterR + 8f * density) {
@@ -850,7 +900,8 @@ class PieOverlayView(
                 } else {
                     val (l2Start, l2PerTile, l2Gap) = computeNodeFanLayout(
                         focusedLevel2Nodes.size,
-                        focusedLevel2ParentCenterRel
+                        focusedLevel2ParentCenterRel,
+                        isLevel2 = true
                     )
                     val l2Idx = ((relAngleDeg - l2Start) / (l2PerTile + l2Gap)).toInt()
                     val nextL2 = if (l2Idx in focusedLevel2Nodes.indices) l2Idx else -1
@@ -863,11 +914,12 @@ class PieOverlayView(
             }
 
             // Level 1 module fan hit-test
-            if (!flick && dist > level1OuterR + 8f * density) {
+            val level1MaxDist = if (inPlace) level1OuterR + 12f * density else level1OuterR + 8f * density
+            if (!flick && dist > level1MaxDist) {
                 hoveredModuleIndex = -1
                 return
             }
-            val (startRel, perTile, gapDeg) = computeNodeFanLayout(focusedModuleNodes.size, focusedSliceCenterRel)
+            val (startRel, perTile, gapDeg) = computeNodeFanLayout(focusedModuleNodes.size, focusedSliceCenterRel, isLevel2 = false)
             val step = perTile + gapDeg
             val idx = ((relAngleDeg - startRel) / step).toInt()
             val nextIdx = if (idx in focusedModuleNodes.indices) idx else -1
@@ -890,24 +942,24 @@ class PieOverlayView(
         // 1b. If ANY focused sub-ring is open:
         val ring = focusedRing
         if (ring != null) {
-            // Pull back inward past (outerR - 8dp) into the main wheel -> smoothly return to main wheel!
-            if (dist < outerR - 8f * density) {
+            val exitR = if (inPlace) innerR * 0.92f else outerR - 8f * density
+            if (dist < exitR) {
                 exitFocusedRing()
                 // Immediately re-evaluate so the main wheel highlights the slice under the thumb right away
                 evaluateHitTest(px, py)
                 return
             }
-            // Hysteresis band right at the outer edge of the enlarged parent wedge
-            if (dist < outerR + 10f * density) {
+            // Hysteresis band only needed when sub-ring is stacked outside the main wheel
+            if (!inPlace && dist < outerR + 10f * density) {
                 hoveredRingIndex = -1
                 return
             }
-            val fanOuterR = outerR + 83f * density
+            val fanOuterR = if (inPlace) outerR + 12f * density else outerR + 83f * density
             if (!config.settings.flickToSelect && dist > fanOuterR + 8f * density) {
                 hoveredRingIndex = -1
                 return
             }
-            // In the outer sub-ring fan band -> select & expand hovered tile
+            // In the sub-ring band -> select & expand hovered tile
             val (startRel, perTile, gapDeg) = computeFanLayout(ring)
             val step = perTile + gapDeg
             val idx = ((relAngleDeg - startRel) / step).toInt()
@@ -1398,11 +1450,12 @@ class PieOverlayView(
             }
             val midIndex = (slices.size - 1) / 2f
 
+            val inPlaceFocused = config.settings.inPlaceSubRings && hasFocusedOverlay
             drawOrder.forEach { index ->
                 val slice = slices[index]
                 val isHighlighted = index == highlightedIdx
                 val isOn = slice.id in activeSliceIds
-                if (!isHighlighted && mainAlphaMul <= 0.02f) return@forEach
+                if ((!isHighlighted || inPlaceFocused) && mainAlphaMul <= 0.02f) return@forEach
 
                 // Per-slice staggered animation progress for Ripple, Cascade, Flip, Gather
                 val sliceP = when (cust.motionStyle) {
@@ -1422,11 +1475,12 @@ class PieOverlayView(
                 }
                 if (sliceP <= 0.01f) return@forEach
 
-                val sliceAlphaMul = when (cust.motionStyle) {
+                val baseSliceAlpha = when (cust.motionStyle) {
                     PieMotionStyle.RIPPLE, PieMotionStyle.CASCADE, PieMotionStyle.GATHER -> sliceP
                     PieMotionStyle.FLIP -> (sliceP / 0.35f).coerceIn(0f, 1f)
                     else -> 1f
                 }
+                val sliceAlphaMul = if (inPlaceFocused && isHighlighted) baseSliceAlpha * (1f - rp) else baseSliceAlpha
 
                 val selSpring = if (index < sliceSelectPos.size) sliceSelectPos[index] else if (isHighlighted) 1f else 0f
                 val nudgeSpring = if (index < sliceNudgePos.size) sliceNudgePos[index] else 0f
@@ -1596,11 +1650,15 @@ class PieOverlayView(
             focusedNowPlaying?.artwork != null &&
             rp > 0.02f
         val showLabelInHub = config.look.showLabelInCenter && !npCenterCoverActive && !tooltip.isNullOrBlank()
+        val showBackInHub = config.settings.inPlaceSubRings && hasFocusedOverlay && !npCenterCoverActive && rp > 0.02f
+        val backParentName = if (showBackInHub) {
+            focusedRing?.name ?: focusedModule?.title ?: "Back"
+        } else null
 
-        // 2. Center Hub (shows Center of the pie by default; swaps to selected label in the same spot when toggle is on!)
-        val hubAlphaMul = if (showLabelInHub) maxOf(mainAlphaMul, rp * baseAlphaMul) else mainAlphaMul
+        // 2. Center Hub (shows Center of the pie by default; swaps to selected label or Back indicator when in-place sub-ring is open)
+        val hubAlphaMul = if (showLabelInHub || showBackInHub) maxOf(mainAlphaMul, rp * baseAlphaMul) else mainAlphaMul
         if (hubAlphaMul > 0.02f) {
-            val hubColors = if (showLabelInHub && rp > 0.02f) {
+            val hubColors = if ((showLabelInHub || showBackInHub) && rp > 0.02f) {
                 PieMenuGeometry.resolvePieColors(
                     style = cust.colorStyle,
                     accentColor = accentColor,
@@ -1618,7 +1676,8 @@ class PieOverlayView(
                 colors = hubColors,
                 alphaMul = hubAlphaMul * fanP,
                 cust = cust,
-                centerLabel = if (showLabelInHub) tooltip else null
+                centerLabel = if (showLabelInHub) tooltip else null,
+                backParentName = backParentName
             )
         }
         if (npCenterCoverActive) {
@@ -1701,12 +1760,21 @@ class PieOverlayView(
         isSolidMerged: Boolean
     ) {
         if (nodes.isEmpty()) return
-        val baseInnerR = mainOuterR + 23f * density
-        val tileDepth = 60f * density
-        val animInnerR = baseInnerR - (1f - rp) * 16f * density
-        val animOuterR = animInnerR + tileDepth * (0.75f + 0.25f * rp)
+        val inPlace = config.settings.inPlaceSubRings
+        val animInnerR: Float
+        val animOuterR: Float
+        if (inPlace) {
+            val mainInnerR = computeInnerRadiusPx(mainOuterR)
+            animInnerR = mainInnerR + (1f - rp) * 12f * density
+            animOuterR = mainOuterR - (1f - rp) * 10f * density
+        } else {
+            val baseInnerR = mainOuterR + 23f * density
+            val tileDepth = 60f * density
+            animInnerR = baseInnerR - (1f - rp) * 16f * density
+            animOuterR = animInnerR + tileDepth * (0.75f + 0.25f * rp)
+        }
 
-        val (startRel, perTile, gapDeg) = computeNodeFanLayout(nodes.size, focusedSliceCenterRel)
+        val (startRel, perTile, gapDeg) = computeNodeFanLayout(nodes.size, focusedSliceCenterRel, isLevel2 = false)
         val cornerR = (cust.cornerRadiusDp.coerceAtMost(24) * density).coerceAtLeast(4f * density)
         val edgeCornerR = cornerR * 1.45f
         val totalFanSpan = nodes.size * perTile + (nodes.size - 1) * gapDeg
@@ -1835,12 +1903,12 @@ class PieOverlayView(
         isSolidMerged: Boolean
     ) {
         if (nodes.isEmpty()) return
-        val baseInnerR = mainOuterR + 97f * density
+        val baseInnerR = if (config.settings.inPlaceSubRings) mainOuterR + 8f * density else mainOuterR + 97f * density
         val tileDepth = 56f * density
         val animInnerR = baseInnerR - (1f - l2p) * 14f * density
         val animOuterR = animInnerR + tileDepth * (0.75f + 0.25f * l2p)
 
-        val (startRel, perTile, gapDeg) = computeNodeFanLayout(nodes.size, focusedLevel2ParentCenterRel)
+        val (startRel, perTile, gapDeg) = computeNodeFanLayout(nodes.size, focusedLevel2ParentCenterRel, isLevel2 = true)
         val cornerR = (cust.cornerRadiusDp.coerceAtMost(24) * density).coerceAtLeast(4f * density)
         val edgeCornerR = cornerR * 1.45f
         val totalFanSpan = nodes.size * perTile + (nodes.size - 1) * gapDeg
@@ -1942,10 +2010,15 @@ class PieOverlayView(
         rp: Float,
         cust: ThemeCustomization
     ) {
-        val seekInnerR = mainOuterR + 95f * density - (1f - rp) * 12f * density
+        val inPlace = config.settings.inPlaceSubRings
+        val seekInnerR = if (inPlace) {
+            mainOuterR + 10f * density - (1f - rp) * 10f * density
+        } else {
+            mainOuterR + 95f * density - (1f - rp) * 12f * density
+        }
         val seekOuterR = seekInnerR + 36f * density
         val midR = (seekInnerR + seekOuterR) * 0.5f
-        val seekCenter = focusedSliceCenterRel.coerceIn(-40f, 40f)
+        val seekCenter = if (inPlace) 0f else focusedSliceCenterRel.coerceIn(-40f, 40f)
         val halfSpan = 42f
         val startRel = seekCenter - halfSpan
         val sweep = halfSpan * 2f
@@ -2089,10 +2162,18 @@ class PieOverlayView(
         cust: ThemeCustomization,
         isSolidMerged: Boolean
     ) {
-        val baseInnerR = mainOuterR + 23f * density
-        val tileDepth = 60f * density
-        val animInnerR = baseInnerR - (1f - rp) * 16f * density
-        val animOuterR = animInnerR + tileDepth * (0.75f + 0.25f * rp)
+        val animInnerR: Float
+        val animOuterR: Float
+        if (config.settings.inPlaceSubRings) {
+            val mainInnerR = computeInnerRadiusPx(mainOuterR)
+            animInnerR = mainInnerR + (1f - rp) * 12f * density
+            animOuterR = mainOuterR - (1f - rp) * 10f * density
+        } else {
+            val baseInnerR = mainOuterR + 23f * density
+            val tileDepth = 60f * density
+            animInnerR = baseInnerR - (1f - rp) * 16f * density
+            animOuterR = animInnerR + tileDepth * (0.75f + 0.25f * rp)
+        }
 
         val (startRel, perTile, gapDeg) = computeFanLayout(ring)
         val cornerR = (cust.cornerRadiusDp.coerceAtMost(24) * density).coerceAtLeast(4f * density)
@@ -2671,7 +2752,8 @@ class PieOverlayView(
         colors: PieMenuGeometry.PieResolvedColors,
         alphaMul: Float,
         cust: ThemeCustomization,
-        centerLabel: String? = null
+        centerLabel: String? = null,
+        backParentName: String? = null
     ) {
         val r = hubR.coerceAtLeast(36f * density)
         hubPaint.color = colors.idle
@@ -2702,6 +2784,26 @@ class PieOverlayView(
                 maxTextSizePx = 19.5f * density,
                 allowTwoLines = true
             )
+            return
+        }
+
+        // When an in-place sub-ring/module is open, show a crisp back indicator in the center hub
+        if (!backParentName.isNullOrBlank()) {
+            val primarySize = (r * 0.26f).coerceIn(13f * density, 18f * density)
+            val secondarySize = (r * 0.165f).coerceIn(9.5f * density, 12.5f * density)
+
+            textPaint.color = colors.onIdle
+            textPaint.alpha = (255 * alphaMul).toInt().coerceIn(0, 255)
+            textPaint.typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+            textPaint.textSize = primarySize
+            canvas.drawText("← Back", tx, anchorY + 1f * density, textPaint)
+
+            textPaint.alpha = (185 * alphaMul).toInt().coerceIn(0, 255)
+            textPaint.typeface = Typeface.DEFAULT
+            textPaint.textSize = secondarySize
+            val maxW = r * 0.84f
+            val clipped = TextUtils.ellipsize(backParentName, TextPaint(textPaint), maxW, TextUtils.TruncateAt.END).toString()
+            canvas.drawText(clipped, tx, anchorY + 17f * density, textPaint)
             return
         }
 

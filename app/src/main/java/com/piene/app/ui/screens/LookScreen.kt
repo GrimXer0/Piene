@@ -405,7 +405,7 @@ fun LookScreen(
                 title = "Pie size",
                 valueLabel = "${look.pieSizeDp} dp",
                 value = look.pieSizeDp.toFloat(),
-                valueRange = 150f..300f,
+                valueRange = 120f..300f,
                 onValueChange = { v ->
                     onUpdateLook { it.copy(pieSizeDp = v.roundToInt()) }
                 }

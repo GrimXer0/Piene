@@ -791,8 +791,8 @@ fun PienePiePreviewCard(
                     activeAlphaMul = orAlpha,
                     theme = activeTheme
                 )
-                val targetInner = outerR + 12f * unitPx
-                val depth = 52f * unitPx
+                val targetInner = outerR + 6f * unitPx
+                val depth = 44f * unitPx
                 val hiddenInner = (outerR - depth * 0.85f).coerceAtLeast(6f * unitPx)
                 val curInner = hiddenInner + (targetInner - hiddenInner) * sliderP
                 val curOuter = curInner + depth * (0.7f + 0.3f * sliderP)
@@ -885,9 +885,9 @@ fun PienePiePreviewCard(
             if (metrics.hasSliders && mainAlphaMul > 0.02f && effSliderP > 0.01f) {
                 val bandPx = cust.sliderBandThicknessDp.coerceIn(24, 56) * unitPx
                 val targetSliderInner = if (activeOuterRing != null) {
-                    outerR + 74f * unitPx
+                    outerR + 56f * unitPx
                 } else {
-                    outerR + 14.5f * unitPx
+                    outerR + 8f * unitPx
                 }
                 val hiddenSliderInner = (targetSliderInner - bandPx * 1.15f).coerceAtLeast(8f * unitPx)
                 val fullSpan = PieMenuGeometry.computeTotalSpanDeg()
@@ -1755,22 +1755,22 @@ private fun computePreviewMetrics(
     expansionProgress: Float = 0f,
     hasExpandedSeekBar: Boolean = false
 ): PreviewMetrics {
-    val outerRDp = config.look.pieSizeDp.coerceIn(150, 300).toFloat()
+    val outerRDp = config.look.pieSizeDp.coerceIn(120, 300).toFloat()
     val holeFrac = (cust.holePercent / 100f).coerceIn(0.28f, 0.56f)
     val hasSliders = config.topSlider != SliderKind.OFF ||
         config.middleSlider != SliderKind.OFF ||
         config.bottomSlider != SliderKind.OFF
     val bandThickDp = cust.sliderBandThicknessDp.coerceIn(24, 56).toFloat()
-    val sliderGapDp = if (hasOuterRing) 10f else 14.5f
+    val sliderGapDp = if (hasOuterRing) 6f else 8f
 
     val baseMaxExtentDp = when {
-        hasSliders -> (if (hasOuterRing) outerRDp + 64f else outerRDp) + sliderGapDp + bandThickDp + 7f
-        hasOuterRing -> outerRDp + 64f + 8f
+        hasSliders -> (if (hasOuterRing) outerRDp + 50f else outerRDp) + sliderGapDp + bandThickDp + 7f
+        hasOuterRing -> outerRDp + 50f + 8f
         else -> outerRDp + 14f
     }
     val baseRefExtentDp = when {
-        hasSliders -> (if (hasOuterRing) outerRDp + 64f else outerRDp) + sliderGapDp + 40f + 7f
-        hasOuterRing -> outerRDp + 64f + 8f
+        hasSliders -> (if (hasOuterRing) outerRDp + 50f else outerRDp) + sliderGapDp + 40f + 7f
+        hasOuterRing -> outerRDp + 50f + 8f
         else -> outerRDp + 14f
     }
 
@@ -1812,9 +1812,9 @@ private fun computePreviewMetrics(
 
     val outerR = outerRDp * unitPx
     val innerR = outerR * holeFrac
-    val orInner = outerR + 12f * unitPx
-    val orOuter = orInner + 52f * unitPx
-    val sInner = (if (hasOuterRing) orOuter + 10f * unitPx else outerR + 14.5f * unitPx)
+    val orInner = outerR + 6f * unitPx
+    val orOuter = orInner + 44f * unitPx
+    val sInner = (if (hasOuterRing) orOuter + 6f * unitPx else outerR + 8f * unitPx)
     val sOuter = sInner + bandThickDp * unitPx
 
     val (cx, cy) = if (zoomToHighlighted && highlightedIndex in config.slices.indices) {

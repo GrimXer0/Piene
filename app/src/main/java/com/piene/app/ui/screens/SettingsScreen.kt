@@ -367,6 +367,16 @@ fun SettingsScreen(
         }
 
         item {
+            PieneSwitchCardRow(
+                icon = PieneIcons.Apps,
+                title = "Open sub-rings in place",
+                subtitle = "Swaps sub-rings onto the main pie for easier thumb reach; pull to center to go back",
+                checked = s.inPlaceSubRings,
+                onCheckedChange = { checked -> onUpdateSettings { it.copy(inPlaceSubRings = checked) } }
+            )
+        }
+
+        item {
             PieneExpressiveSlider(
                 title = "Hold delay",
                 valueLabel = if (s.holdDelayMs == 0) "Instant" else "${s.holdDelayMs} ms",
