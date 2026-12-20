@@ -795,6 +795,8 @@ class PieOverlayView(
 
     private fun computeOuterRadiusPx(): Float = config.look.pieSizeDp * density
 
+    private fun computePieIconScale(): Float = (config.look.pieSizeDp / 170f).coerceIn(0.68f, 1.35f)
+
     private fun computeInnerRadiusPx(outerR: Float): Float {
         val holeFrac = (config.look.currentCustomization().holePercent / 100f).coerceIn(0.28f, 0.56f)
         return outerR * holeFrac
@@ -839,10 +841,12 @@ class PieOverlayView(
         lastLocalY = py
         val dx = px - anchorX
         val dy = py - anchorY
-        val dist = hypot(dx, dy)
+        val rawDist = hypot(dx, dy)
         val outerR = computeOuterRadiusPx()
         val innerR = computeInnerRadiusPx(outerR)
         val inPlace = config.settings.inPlaceSubRings
+        val reachMul = if (!inPlace) (config.settings.radialReachPercent / 100f).coerceIn(1.0f, 1.8f) else 1f
+        val dist = rawDist * reachMul
 
         val inwardX = if (isRightEdge) -dx else dx
         val relAngleDeg = Math.toDegrees(atan2(dy.toDouble(), inwardX.toDouble())).toFloat()
@@ -1416,7 +1420,7 @@ class PieOverlayView(
             val sliceSweep = ((totalSpan / slices.size) - gapDeg).coerceAtLeast(6f)
             val startRel = if (cust.motionStyle == PieMotionStyle.SWEEP) -fullSpan / 2f else -totalSpan / 2f
             val cornerR = cust.cornerRadiusDp * density * (0.4f + 0.6f * fanP)
-            val iconSizePx = cust.iconSizeDp * density
+            val iconSizePx = cust.iconSizeDp * density * computePieIconScale()
 
             // For Solid theme: draw one merged, seamless half-ring base behind all slices
             if (isSolidMerged && mainAlphaMul > 0.02f && fanP > 0.02f) {
@@ -1865,7 +1869,7 @@ class PieOverlayView(
                 isOn -> colors.onToggled
                 else -> colors.onIdle
             }
-            val iconSize = cust.iconSizeDp * density * (0.94f + 0.16f * selSpring.coerceAtLeast(-0.1f))
+            val iconSize = cust.iconSizeDp * density * computePieIconScale() * (0.94f + 0.16f * selSpring.coerceAtLeast(-0.1f))
             PieCanvasIcons.drawRadialModuleIcon(context, canvas, node, ix, iy, iconSize, tint)
 
             // Draw crisp centered radial outward chevron on tiles that expand into a Level-2 ring (e.g. Calendar event with Directions!)
@@ -1998,7 +2002,7 @@ class PieOverlayView(
                 isOn -> colors.onToggled
                 else -> colors.onIdle
             }
-            val iconSize = cust.iconSizeDp * density * (0.88f + 0.16f * selSpring.coerceAtLeast(-0.1f))
+            val iconSize = cust.iconSizeDp * density * computePieIconScale() * (0.88f + 0.16f * selSpring.coerceAtLeast(-0.1f))
             PieCanvasIcons.drawRadialModuleIcon(context, canvas, node, ix, iy, iconSize, tint)
         }
     }
@@ -2266,7 +2270,7 @@ class PieOverlayView(
                 isOn -> colors.onToggled
                 else -> colors.onIdle
             }
-            val iconSize = cust.iconSizeDp * density * (1.0f + 0.16f * selSpring.coerceAtLeast(-0.1f))
+            val iconSize = cust.iconSizeDp * density * computePieIconScale() * (1.0f + 0.16f * selSpring.coerceAtLeast(-0.1f))
             PieCanvasIcons.drawSliceIcon(context, canvas, item, ix, iy, iconSize, tint)
         }
     }
@@ -2293,7 +2297,7 @@ class PieOverlayView(
         val startRel = -totalSpan / 2f
         val cornerR = (cust.cornerRadiusDp.coerceAtMost(24) * density).coerceAtLeast(4f * density)
         val edgeCornerR = cornerR * 1.45f
-        val iconSize = (cust.iconSizeDp * 0.86f * density) * (0.4f + 0.6f * emergeProgress)
+        val iconSize = (cust.iconSizeDp * 0.86f * density * computePieIconScale()) * (0.4f + 0.6f * emergeProgress)
 
         PieMenuGeometry.applyShadow(slicePaint, cust.shadowPercent, cust.shadowSoftnessPercent, density, alphaMul)
 

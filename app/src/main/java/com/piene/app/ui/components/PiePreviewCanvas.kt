@@ -803,7 +803,8 @@ fun PienePiePreviewCard(
                 val orStartRel = -orSpan / 2f
                 val orCornerR = (cust.cornerRadiusDp.coerceAtMost(24) * unitPx).coerceAtLeast(4f * unitPx)
                 val orEdgeCornerR = orCornerR * 1.45f
-                val orIconSize = (cust.iconSizeDp * 0.86f * unitPx) * (0.4f + 0.6f * sliderP)
+                val pieIconScale = (config.look.pieSizeDp / 170f).coerceIn(0.68f, 1.35f)
+                val orIconSize = (cust.iconSizeDp * 0.86f * unitPx * pieIconScale) * (0.4f + 0.6f * sliderP)
 
                 if (isSolidMerged) {
                     val solidPath = PieMenuGeometry.buildRoundedAnnularSector(
@@ -1036,7 +1037,7 @@ fun PienePiePreviewCard(
                 val sliceSweep = ((totalSpan / slices.size) - gapDeg).coerceAtLeast(6f)
                 val startRel = if (cust.motionStyle == PieMotionStyle.SWEEP) -fullSpan / 2f else -totalSpan / 2f
                 val cornerR = cust.cornerRadiusDp * unitPx * (0.4f + 0.6f * fanP)
-                val iconSizePx = cust.iconSizeDp * unitPx
+                val iconSizePx = cust.iconSizeDp * unitPx * (config.look.pieSizeDp / 170f).coerceIn(0.68f, 1.35f)
 
                 // Solid merged half-ring base
                 if (isSolidMerged && mainAlphaMul > 0.02f && fanP > 0.02f) {
@@ -1486,7 +1487,7 @@ fun PienePiePreviewCard(
                         isSubOn -> fanColors.onToggled
                         else -> fanColors.onIdle
                     }
-                    val iconPx = ((cust.iconSizeDp * 0.94f + 4f * subItemSpring) * unitPx).coerceAtLeast(11.dp.toPx())
+                    val iconPx = ((cust.iconSizeDp * 0.94f * (config.look.pieSizeDp / 170f).coerceIn(0.68f, 1.35f) + 4f * subItemSpring) * unitPx).coerceAtLeast(11.dp.toPx())
 
                     when (effectiveExpansion) {
                         is PreviewExpansion.Ring -> {

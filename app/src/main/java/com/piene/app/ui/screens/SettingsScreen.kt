@@ -376,6 +376,22 @@ fun SettingsScreen(
             )
         }
 
+        if (!s.inPlaceSubRings) {
+            item {
+                val reachVal = s.radialReachPercent.coerceIn(100, 180)
+                PieneExpressiveSlider(
+                    title = "Thumb reach boost",
+                    valueLabel = if (reachVal == 100) "1.0× (Off)" else String.format(java.util.Locale.US, "%.2f×", reachVal / 100f),
+                    value = reachVal.toFloat(),
+                    valueRange = 100f..180f,
+                    onValueChange = { v ->
+                        val snapped = ((v / 5f).roundToInt() * 5).coerceIn(100, 180)
+                        onUpdateSettings { it.copy(radialReachPercent = snapped) }
+                    }
+                )
+            }
+        }
+
         item {
             PieneExpressiveSlider(
                 title = "Hold delay",

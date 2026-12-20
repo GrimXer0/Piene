@@ -376,7 +376,8 @@ data class SettingsConfig(
     val hapticFeedback: Boolean = true,
     val hapticStrength: HapticStrength = HapticStrength.MEDIUM,
     val flickToSelect: Boolean = true,
-    val inPlaceSubRings: Boolean = true,
+    val inPlaceSubRings: Boolean = false,
+    val radialReachPercent: Int = 125,
     val centerTooltip: Boolean = false,
     val holdDelayMs: Int = 0,
     val hideFromRecents: Boolean = false
