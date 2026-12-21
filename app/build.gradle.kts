@@ -7,7 +7,12 @@ plugins {
     id("org.jetbrains.kotlin.plugin.serialization")
 }
 
-val keystorePropertiesFile = rootProject.file("keystore.properties")
+val externalKeystoreProps = file("/home/dev/keystores/piene-release.properties")
+val keystorePropertiesFile = if (externalKeystoreProps.exists()) {
+    externalKeystoreProps
+} else {
+    rootProject.file("keystore.properties")
+}
 val keystoreProperties = Properties().apply {
     if (keystorePropertiesFile.exists()) keystorePropertiesFile.inputStream().use { load(it) }
 }
@@ -20,8 +25,8 @@ android {
         applicationId = "com.piene.app"
         minSdk = 29
         targetSdk = 35
-        versionCode = 36
-        versionName = "1.0.8"
+        versionCode = 37
+        versionName = "1.0.9"
 
         vectorDrawables {
             useSupportLibrary = true
@@ -41,21 +46,20 @@ android {
             val releaseKeyPassword = (System.getenv("PIENE_KEY_PASSWORD") as String?)
                 ?: keystoreProperties.getProperty("keyPassword")
             if (releaseStorePassword != null && releaseKeyPassword != null) {
-                storeFile = rootProject.file(
-                    (System.getenv("PIENE_STORE_FILE") as String?)
-                        ?: keystoreProperties.getProperty("storeFile", "keystore/piene-release.jks")
-                )
+                val rawStorePath = System.getenv("PIENE_STORE_FILE")
+                    ?: keystoreProperties.getProperty("storeFile", "/home/dev/keystores/piene-release.jks")
+                val candidate = file(rawStorePath)
+                storeFile = if (candidate.isAbsolute) candidate else rootProject.file(rawStorePath)
                 storePassword = releaseStorePassword
-                keyAlias = (System.getenv("PIENE_KEY_ALIAS") as String?)
+                keyAlias = System.getenv("PIENE_KEY_ALIAS")
                     ?: keystoreProperties.getProperty("keyAlias", "piene")
                 keyPassword = releaseKeyPassword
-            } else {
-                storeFile = file("${rootDir}/debug.keystore")
-                storePassword = "android"
-                keyAlias = "androiddebugkey"
-                keyPassword = "android"
+            } else if (gradle.startParameter.taskNames.any { it.contains("Release", ignoreCase = true) }) {
+                throw GradleException(
+                    "Release signing credentials missing. Set PIENE_STORE_PASSWORD/PIENE_KEY_PASSWORD or keystore.properties."
+                )
             }
-            enableV1Signing = true
+            enableV1Signing = false
             enableV2Signing = true
             enableV3Signing = true
         }

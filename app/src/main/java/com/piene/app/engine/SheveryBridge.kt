@@ -2,6 +2,8 @@ package com.piene.app.engine
 
 import android.content.Context
 import android.content.pm.PackageManager
+import android.os.Handler
+import android.os.Looper
 import android.util.Log
 import com.hamondev.shevery.api.SheveryApiConstants
 import com.hamondev.shevery.api.SheveryPrivilege
@@ -40,12 +42,13 @@ object SheveryBridge {
         refreshStatusInternal(appContext)
     }
 
+    private val mainHandler = Handler(Looper.getMainLooper())
+
     private val permissionResultListener =
         SheveryPrivilege.OnPermissionResultListener { requestCode, grantResult ->
-            if (requestCode == REQ_CODE_SHEVERY) {
-                Log.d(TAG, "Shevery permission result: $grantResult")
-                refreshStatusInternal(appContext)
-            }
+            Log.d(TAG, "Shevery permission result (code=$requestCode): $grantResult")
+            refreshStatusInternal(appContext)
+            mainHandler.postDelayed({ refreshStatusInternal(appContext) }, 250L)
         }
 
     @Volatile
@@ -147,7 +150,27 @@ object SheveryBridge {
         return execFast(context, "input", "keyevent", keyCode.toString())
     }
 
+    private val PACKAGE_NAME_REGEX = Regex("^[a-zA-Z][a-zA-Z0-9_]*(\\.[a-zA-Z][a-zA-Z0-9_]*)+$")
+    private val PROTECTED_FORCE_STOP_PACKAGES = setOf(
+        "android",
+        "com.android.systemui",
+        "com.android.phone",
+        "com.android.providers.telephony",
+        "com.android.settings",
+        "com.android.permissioncontroller",
+        "com.google.android.permissioncontroller",
+        "com.android.packageinstaller",
+        "com.google.android.packageinstaller",
+        SHEVERY_PACKAGE
+    )
+
     suspend fun forceStopPackage(context: Context, packageName: String): Result<String> {
+        if (!PACKAGE_NAME_REGEX.matches(packageName)) {
+            return Result.failure(IllegalArgumentException("Invalid package name"))
+        }
+        if (packageName == context.packageName || packageName in PROTECTED_FORCE_STOP_PACKAGES) {
+            return Result.failure(SecurityException("Refusing to force-stop protected package"))
+        }
         return execFast(context, "am", "force-stop", packageName)
     }
 
@@ -178,10 +201,6 @@ object SheveryBridge {
             "screen_brightness",
             clamped.toString()
         )
-    }
-
-    suspend fun startActivityUriViaShell(context: Context, intentUri: String): Result<String> {
-        return execFast(context, "am", "start", "-a", "android.intent.action.VIEW", "-d", intentUri)
     }
 
     private fun isPackageInstalled(context: Context, pkg: String): Boolean {

@@ -159,8 +159,8 @@ fun HandleScreen(
             PieneExpressiveSlider(
                 title = "Length",
                 valueLabel = "$activeLen dp",
-                value = activeLen.toFloat(),
-                valueRange = 40f..220f,
+                value = activeLen.coerceAtMost(184).toFloat(),
+                valueRange = 40f..184f,
                 onValueChange = { v ->
                     val iv = v.roundToInt()
                     onUpdateHandle {

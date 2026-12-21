@@ -286,9 +286,80 @@ class PieneRepository(private val context: Context) {
 
     fun importJson(raw: String): Result<PieneConfig> = runCatching {
         val decoded = json.decodeFromString<PieneConfig>(raw)
-        _config.value = decoded
-        scope.launch { persist(decoded) }
-        decoded
+        val sanitized = sanitizeImportedConfig(migrateIfNeeded(decoded))
+        _config.value = sanitized
+        scope.launch { persist(sanitized) }
+        sanitized
+    }
+
+    private fun sanitizeCustomization(c: com.piene.app.model.ThemeCustomization) = c.copy(
+        holePercent = c.holePercent.coerceIn(28, 56),
+        sliceGapDp = c.sliceGapDp.coerceIn(0, 14),
+        cornerRadiusDp = c.cornerRadiusDp.coerceIn(0, 24),
+        sliderBandThicknessDp = c.sliderBandThicknessDp.coerceIn(24, 56),
+        shadowPercent = c.shadowPercent.coerceIn(0, 100),
+        shadowSoftnessPercent = c.shadowSoftnessPercent.coerceIn(0, 100),
+        dimPercent = c.dimPercent.coerceIn(0, 80),
+        iconSizeDp = c.iconSizeDp.coerceIn(16, 40),
+        motionSpeedPercent = c.motionSpeedPercent.coerceIn(40, 200)
+    )
+
+    private fun sanitizeSlice(slice: PieSliceItem): PieSliceItem {
+        val safeHold = slice.hold?.copy(
+            label = slice.hold.action?.title ?: slice.hold.label.take(40),
+            subtitle = slice.hold.subtitle.take(60),
+            shortcutIntentUri = null
+        )
+        val normalizedLabel = when {
+            slice.kind == SliceKind.ACTION && slice.action != null -> slice.action.title
+            slice.kind == SliceKind.MODULE && slice.module != null -> slice.module.title
+            else -> slice.label.take(40)
+        }
+        return slice.copy(
+            label = normalizedLabel,
+            subtitle = slice.subtitle.take(60),
+            shortcutIntentUri = null,
+            hold = safeHold
+        )
+    }
+
+    private fun sanitizeImportedConfig(cfg: PieneConfig): PieneConfig {
+        val safeHandle = cfg.handle.copy(
+            lengthDp = cfg.handle.lengthDp.coerceIn(40, 184),
+            rightLengthDp = cfg.handle.rightLengthDp.coerceIn(40, 184),
+            thicknessDp = cfg.handle.thicknessDp.coerceIn(3, 18),
+            rightThicknessDp = cfg.handle.rightThicknessDp.coerceIn(3, 18),
+            heightPercent = cfg.handle.heightPercent.coerceIn(12, 88),
+            rightHeightPercent = cfg.handle.rightHeightPercent.coerceIn(12, 88),
+            visibilityPercent = cfg.handle.visibilityPercent.coerceIn(0, 100)
+        )
+        val safeLook = cfg.look.copy(
+            pieSizeDp = cfg.look.pieSizeDp.coerceIn(120, 300),
+            expressive = sanitizeCustomization(cfg.look.expressive),
+            solid = sanitizeCustomization(cfg.look.solid)
+        )
+        val safeSettings = cfg.settings.copy(
+            holdDelayMs = cfg.settings.holdDelayMs.coerceIn(0, 400),
+            radialReachPercent = cfg.settings.radialReachPercent.coerceIn(100, 180),
+            seedIndex = cfg.settings.seedIndex.coerceIn(0, 15),
+            pauseOnLockScreen = true,
+            excludedPackages = cfg.settings.excludedPackages.take(200)
+        )
+        val safeSlices = cfg.slices.take(PieneConfig.MAX_SLICES).map(::sanitizeSlice)
+        val safeRings = cfg.rings.take(20).map { ring ->
+            ring.copy(
+                name = ring.name.take(32),
+                items = ring.items.take(PieneConfig.MAX_RING_ITEMS).map(::sanitizeSlice)
+            )
+        }
+        return cfg.copy(
+            slices = safeSlices,
+            rings = safeRings,
+            hiddenModeIds = cfg.hiddenModeIds.take(64).toSet(),
+            look = safeLook,
+            handle = safeHandle,
+            settings = safeSettings
+        )
     }
 
     private suspend fun persist(config: PieneConfig) {

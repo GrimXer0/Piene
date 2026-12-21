@@ -55,6 +55,14 @@ class PieneAccessibilityService : AccessibilityService() {
     companion object {
         private const val TAG = "PieneA11yOverlay"
 
+        // Never draw overlays or inject pass-through taps over system permission/install dialogs
+        private val SENSITIVE_SYSTEM_PACKAGES = setOf(
+            "com.android.permissioncontroller",
+            "com.google.android.permissioncontroller",
+            "com.android.packageinstaller",
+            "com.google.android.packageinstaller"
+        )
+
         @Volatile
         var instance: PieneAccessibilityService? = null
             private set
@@ -164,7 +172,15 @@ class PieneAccessibilityService : AccessibilityService() {
         if (event == null) return
         if (event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
             val pkg = event.packageName?.toString() ?: return
-            if (pkg.isBlank() || pkg == "com.android.systemui" || pkg == packageName) return
+            if (pkg.isBlank() || pkg == "com.android.systemui") return
+            if (pkg == packageName) {
+                // If returning to Piene after dismissing a permission/install dialog, lift suppression
+                if (currentForegroundPackage in SENSITIVE_SYSTEM_PACKAGES) {
+                    currentForegroundPackage = null
+                    _foregroundPackageFlow.value = null
+                }
+                return
+            }
 
             val cur = currentForegroundPackage
             if (cur != null && cur != pkg) {
@@ -208,6 +224,10 @@ class PieneAccessibilityService : AccessibilityService() {
             screenReceiverRegistered = false
         }
         removeAllOverlays()
+        currentForegroundPackage = null
+        previousForegroundPackage = null
+        _foregroundPackageFlow.value = null
+        synchronized(recentSet) { recentSet.clear() }
         serviceScope?.cancel()
         serviceScope = null
     }
@@ -254,6 +274,7 @@ class PieneAccessibilityService : AccessibilityService() {
             if (km?.isKeyguardLocked == true) return true
         }
         if (!fgPkg.isNullOrBlank()) {
+            if (fgPkg in SENSITIVE_SYSTEM_PACKAGES) return true
             if (fgPkg in cfg.settings.excludedPackages) return true
             if (cfg.settings.pauseForGames || cfg.settings.pauseForVideo) {
                 val category = runCatching {
@@ -349,12 +370,16 @@ class PieneAccessibilityService : AccessibilityService() {
             0
         }
         val touchWidthPx = maxOf(
-            (thickDp.coerceAtLeast(24) * density).toInt(),
-            sysGestureEdgePx.coerceAtMost((32 * density).toInt())
-        )
-        val visualHeightPx = (lenDp * density).toInt().coerceAtLeast((44 * density).toInt())
-        val verticalTouchPadPx = (8 * density).toInt()
-        val heightPx = (visualHeightPx + verticalTouchPadPx * 2).coerceAtMost(screenH)
+            (thickDp.coerceIn(24, 48) * density).toInt(),
+            sysGestureEdgePx.coerceAtMost((44 * density).toInt())
+        ).coerceAtMost((48 * density).toInt())
+        // Strictly stay within Android's 200dp per-edge system gesture exclusion cap so
+        // 100% of the touchable handle window is excluded from the system Back gesture.
+        val maxExcludedHeightPx = (196 * density).toInt().coerceAtMost(screenH)
+        val verticalTouchPadPx = (6 * density).toInt()
+        val maxVisualHeightPx = (maxExcludedHeightPx - verticalTouchPadPx * 2).coerceAtLeast((44 * density).toInt())
+        val visualHeightPx = (lenDp * density).toInt().coerceIn((44 * density).toInt(), maxVisualHeightPx)
+        val heightPx = (visualHeightPx + verticalTouchPadPx * 2).coerceAtMost(maxExcludedHeightPx)
         val yOffsetPx = ((screenH * (heightPct / 100f)) - heightPx / 2f).toInt()
             .coerceIn(0, (screenH - heightPx).coerceAtLeast(0))
 
@@ -390,7 +415,10 @@ class PieneAccessibilityService : AccessibilityService() {
                 windowManager.updateViewLayout(existing, lp)
                 true
             }.getOrDefault(false)
-            if (updated) return existing
+            if (updated) {
+                existing.post { existing.reapplyGestureExclusion() }
+                return existing
+            }
             safeRemoveView(existing)
         }
 
@@ -403,7 +431,7 @@ class PieneAccessibilityService : AccessibilityService() {
             onSwipeOpenPie = { rightEdge, rx, ry -> openPieOverlay(rightEdge, rx, ry) },
             onDragUpdate = { rx, ry -> pieOverlay?.handlePointerMove(rx, ry) },
             onDragRelease = { rx, ry -> pieOverlay?.handlePointerUp(rx, ry) },
-            onDragCancel = { pieOverlay?.closeAnimated() ?: dismissPieOverlay() },
+            onDragCancel = { dismissPieOverlay() },
             onPassThroughTap = { rx, ry -> passThroughTap(rx, ry) }
         )
         return runCatching {
@@ -513,11 +541,14 @@ class PieneAccessibilityService : AccessibilityService() {
         restoreTouchableRunnable?.let { mainHandler.removeCallbacks(it) }
         restoreTouchableRunnable = null
         setHandlesTouchable(true)
+        leftHandle?.post { leftHandle?.reapplyGestureExclusion() }
+        rightHandle?.post { rightHandle?.reapplyGestureExclusion() }
         isPassingThroughTap = false
     }
 
     private fun passThroughTap(rawX: Float, rawY: Float) {
         if (isPassingThroughTap || pieOverlay != null) return
+        if (currentForegroundPackage in SENSITIVE_SYSTEM_PACKAGES) return
         isPassingThroughTap = true
         setHandlesTouchable(false)
 

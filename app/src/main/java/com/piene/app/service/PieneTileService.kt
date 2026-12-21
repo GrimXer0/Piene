@@ -31,11 +31,20 @@ class PieneTileService : TileService() {
         val currentlyActive = cfg.enabled && !cfg.paused
         if (currentlyActive) {
             repo.update { it.copy(paused = true) }
+            PieneOverlayService.syncWithConfig(this, repo.config.value)
+            syncTileState()
         } else {
-            repo.update { it.copy(enabled = true, paused = false) }
+            val enableAction = Runnable {
+                repo.update { it.copy(enabled = true, paused = false) }
+                PieneOverlayService.syncWithConfig(this, repo.config.value)
+                syncTileState()
+            }
+            if (isLocked) {
+                unlockAndRun(enableAction)
+            } else {
+                enableAction.run()
+            }
         }
-        PieneOverlayService.syncWithConfig(this, repo.config.value)
-        syncTileState()
     }
 
     private fun syncTileState() {

@@ -2,7 +2,7 @@ package com.piene.app.engine
 
 import android.Manifest
 import android.app.AutomaticZenRule
-import android.app.usage.UsageStatsManager
+import android.app.KeyguardManager
 import android.content.ContentUris
 import android.content.Context
 import android.content.Intent
@@ -108,6 +108,18 @@ object ModuleDataProvider {
     }
 
     fun getNowPlayingSnapshot(context: Context): NowPlayingSnapshot {
+        if (isDeviceLocked(context)) {
+            return NowPlayingSnapshot(
+                hasSession = false,
+                isPlaying = false,
+                title = "Unlock device first",
+                artist = "",
+                artwork = null,
+                positionMs = 0L,
+                durationMs = 0L,
+                controls = lockedPlaceholderNode("np_locked")
+            )
+        }
         val controller = getActiveMediaController(context)
         if (controller == null) {
             val am = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
@@ -227,6 +239,7 @@ object ModuleDataProvider {
     }
 
     fun seekActiveMedia(context: Context, fraction: Float) {
+        if (isDeviceLocked(context)) return
         val controller = getActiveMediaController(context) ?: return
         val dur = controller.metadata?.getLong(MediaMetadata.METADATA_KEY_DURATION) ?: 0L
         if (dur > 0L) {
@@ -242,7 +255,23 @@ object ModuleDataProvider {
         return String.format(Locale.getDefault(), "%d:%02d", mins, secs)
     }
 
+    private fun isDeviceLocked(context: Context): Boolean {
+        val km = context.getSystemService(Context.KEYGUARD_SERVICE) as? KeyguardManager
+        return km?.isKeyguardLocked == true
+    }
+
+    private fun lockedPlaceholderNode(id: String): List<RadialModuleNode> = listOf(
+        RadialModuleNode(
+            id = id,
+            label = "Unlock device first",
+            glyph = RadialGlyph.MODE_OFF
+        ) { ctx ->
+            Toast.makeText(ctx, "Unlock device first", Toast.LENGTH_SHORT).show()
+        }
+    )
+
     fun getCalendarNodes(context: Context): List<RadialModuleNode> {
+        if (isDeviceLocked(context)) return lockedPlaceholderNode("cal_locked")
         val nodes = mutableListOf<RadialModuleNode>()
         // Top "+" tile: New event
         nodes.add(
@@ -343,13 +372,16 @@ object ModuleDataProvider {
                         )
                     }
                     if (!url.isNullOrBlank()) {
+                        val hostLabel = runCatching { Uri.parse(url).host?.removePrefix("www.") }.getOrNull()
+                        val joinLabel = if (!hostLabel.isNullOrBlank()) "Join · $hostLabel" else "Join link"
                         subNodes.add(
                             RadialModuleNode(
                                 id = "cal_link_$eventId",
-                                label = "Join link",
+                                label = joinLabel,
                                 glyph = RadialGlyph.LINK
                             ) { ctx ->
                                 val webIntent = Intent(Intent.ACTION_VIEW, Uri.parse(url)).apply {
+                                    addCategory(Intent.CATEGORY_BROWSABLE)
                                     addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                                 }
                                 runCatching { ctx.startActivity(webIntent) }
@@ -417,26 +449,18 @@ object ModuleDataProvider {
 
     private fun extractFirstUrl(text: String): String? {
         if (text.isBlank()) return null
-        val regex = Regex("https?://\\S+")
-        return regex.find(text)?.value?.trimEnd(')', '.', ',', '>')
+        val regex = Regex("https://\\S+")
+        val candidate = regex.find(text)?.value?.trimEnd(')', '.', ',', '>') ?: return null
+        val uri = runCatching { Uri.parse(candidate) }.getOrNull() ?: return null
+        return if (uri.scheme.equals("https", ignoreCase = true) && !uri.host.isNullOrBlank()) candidate else null
     }
 
     fun getRecentAppNodes(context: Context): List<RadialModuleNode> {
+        if (isDeviceLocked(context)) return lockedPlaceholderNode("recent_locked")
         val pm = context.packageManager
         val pkgs = LinkedHashSet<String>()
-        // 1. Live accessibility-tracked recent foreground apps (always available!)
+        // Live accessibility-tracked recent foreground apps
         PieneAccessibilityService.getRecentPackages().forEach { pkgs.add(it) }
-        // 2. Supplement with UsageStatsManager if permission granted
-        val usm = context.getSystemService(Context.USAGE_STATS_SERVICE) as? UsageStatsManager
-        if (usm != null) {
-            val end = System.currentTimeMillis()
-            val stats = runCatching {
-                usm.queryUsageStats(UsageStatsManager.INTERVAL_DAILY, end - 24 * 3600_000L, end)
-            }.getOrNull().orEmpty()
-            stats.sortedByDescending { it.lastTimeUsed }.forEach { st ->
-                if (st.lastTimeUsed > 0L) pkgs.add(st.packageName)
-            }
-        }
 
         val currentFg = PieneAccessibilityService.currentForegroundPackage
         val valid = pkgs.filter { pkg ->
@@ -462,6 +486,7 @@ object ModuleDataProvider {
     }
 
     fun getCurrentAppNodes(context: Context): List<RadialModuleNode> {
+        if (isDeviceLocked(context)) return lockedPlaceholderNode("cur_locked")
         val pkg = PieneAccessibilityService.currentForegroundPackage ?: context.packageName
         return listOf(
             RadialModuleNode("cur_force_stop", "Force stop", RadialGlyph.FORCE_STOP) { ctx ->
@@ -495,7 +520,17 @@ object ModuleDataProvider {
     private fun ensureHiddenApiBypass() {
         if (!hiddenApiBypassed && Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
             hiddenApiBypassed = true
-            runCatching { HiddenApiBypass.addHiddenApiExemptions("") }
+            runCatching {
+                HiddenApiBypass.addHiddenApiExemptions(
+                    "Landroid/app/modes/",
+                    "Landroid/app/INotificationManager",
+                    "Landroid/app/AutomaticZenRule;",
+                    "Landroid/service/notification/",
+                    "Landroid/content/pm/BaseParceledListSlice;",
+                    "Landroid/content/pm/ParceledListSlice;",
+                    "Landroid/os/ServiceManager;"
+                )
+            }
         }
     }
 
@@ -571,9 +606,19 @@ object ModuleDataProvider {
         return cond?.state == Condition.STATE_TRUE
     }
 
+    private fun ensureSheveryReady(context: Context): Boolean {
+        if (!runCatching { SheveryPrivilege.pingBinder() }.getOrDefault(false)) {
+            SheveryBridge.connectFast(context.applicationContext)
+        }
+        val ready = runCatching { SheveryPrivilege.pingBinder() && SheveryPrivilege.isGranted() }.getOrDefault(false)
+        if (ready) {
+            SheveryBridge.refreshStatus(context.applicationContext)
+        }
+        return ready
+    }
+
     fun getAllAvailableModes(context: Context): List<ModeInfo> {
-        val sheveryOk = runCatching { SheveryPrivilege.pingBinder() && SheveryPrivilege.isGranted() }.getOrDefault(false)
-        if (!sheveryOk) return emptyList()
+        if (!ensureSheveryReady(context)) return emptyList()
 
         val result = mutableListOf<ModeInfo>()
         result.add(ModeInfo("mode_dnd", "Do Not Disturb", isManualDndActive()))
@@ -596,8 +641,9 @@ object ModuleDataProvider {
     }
 
     fun getModesNodes(context: Context, hiddenModeIds: Set<String> = emptySet()): List<RadialModuleNode> {
+        if (isDeviceLocked(context)) return lockedPlaceholderNode("modes_locked")
         val nodes = mutableListOf<RadialModuleNode>()
-        val sheveryOk = runCatching { SheveryPrivilege.pingBinder() && SheveryPrivilege.isGranted() }.getOrDefault(false)
+        val sheveryOk = ensureSheveryReady(context)
 
         if (!sheveryOk) {
             nodes.add(

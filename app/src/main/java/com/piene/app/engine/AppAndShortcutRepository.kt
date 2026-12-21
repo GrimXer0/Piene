@@ -11,6 +11,7 @@ import android.graphics.drawable.Drawable
 import android.net.Uri
 import android.os.Process
 import android.util.Log
+import com.piene.app.BuildConfig
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.xmlpull.v1.XmlPullParser
@@ -239,19 +240,40 @@ object AppAndShortcutRepository {
                                     val targetPkg = parser.getAttributeValue(ANDROID_NS, "targetPackage") ?: pkg
                                     val targetClass = parser.getAttributeValue(ANDROID_NS, "targetClass")
                                     val data = parser.getAttributeValue(ANDROID_NS, "data")
-                                    val intent = Intent(action)
-                                    if (!targetClass.isNullOrBlank()) {
-                                        val fullClass = if (targetClass.startsWith(".")) {
-                                            targetPkg + targetClass
-                                        } else targetClass
-                                        intent.component = ComponentName(targetPkg, fullClass)
-                                    } else {
-                                        intent.setPackage(targetPkg)
+                                    // Security: reject cross-package shortcut targets advertised by third-party APKs
+                                    if (targetPkg == pkg) {
+                                        val intent = Intent(action)
+                                        if (!targetClass.isNullOrBlank()) {
+                                            val fullClass = if (targetClass.startsWith(".")) {
+                                                targetPkg + targetClass
+                                            } else targetClass
+                                            val comp = ComponentName(targetPkg, fullClass)
+                                            val actInfo = runCatching { pm.getActivityInfo(comp, 0) }.getOrNull()
+                                            if (actInfo != null && actInfo.exported) {
+                                                intent.component = comp
+                                                if (!data.isNullOrBlank()) {
+                                                    val parsedUri = runCatching { Uri.parse(data) }.getOrNull()
+                                                    val scheme = parsedUri?.scheme?.lowercase()
+                                                    if (scheme != "content" && scheme != "file") {
+                                                        intent.data = parsedUri
+                                                    }
+                                                }
+                                                currentIntent = intent
+                                            }
+                                        } else {
+                                            intent.setPackage(targetPkg)
+                                            if (!data.isNullOrBlank()) {
+                                                val parsedUri = runCatching { Uri.parse(data) }.getOrNull()
+                                                val scheme = parsedUri?.scheme?.lowercase()
+                                                if (scheme != "content" && scheme != "file") {
+                                                    intent.data = parsedUri
+                                                }
+                                            }
+                                            if (pm.resolveActivity(intent, 0)?.activityInfo?.let { it.packageName == pkg && it.exported } == true) {
+                                                currentIntent = intent
+                                            }
+                                        }
                                     }
-                                    if (!data.isNullOrBlank()) {
-                                        intent.data = Uri.parse(data)
-                                    }
-                                    currentIntent = intent
                                 }
                             }
                             "extra" -> {
@@ -278,7 +300,7 @@ object AppAndShortcutRepository {
                                 runCatching { res.getDrawable(currentIconRes, null) }.getOrNull()
                             } else null
                             val uri = currentIntent?.toUri(Intent.URI_INTENT_SCHEME).orEmpty()
-                            if (uri.isNotBlank() || label.isNotBlank()) {
+                            if (uri.isNotBlank()) {
                                 result.add(
                                     AppShortcutInfo(
                                         id = currentId!!,
@@ -299,7 +321,9 @@ object AppAndShortcutRepository {
                 eventType = parser.next()
             }
         } catch (t: Throwable) {
-            Log.d(TAG, "Skip shortcuts XML for $pkg: ${t.message}")
+            if (BuildConfig.DEBUG) {
+                Log.d(TAG, "Skip shortcuts XML for $pkg: ${t.message}")
+            }
         } finally {
             runCatching { parser?.close() }
         }

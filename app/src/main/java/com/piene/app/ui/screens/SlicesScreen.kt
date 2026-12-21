@@ -681,7 +681,7 @@ fun SlicesScreen(
 
     if (showModesConfigSheet) {
         val ctx = LocalContext.current
-        val availableModes = remember(showModesConfigSheet) {
+        val availableModes = remember(showModesConfigSheet, sheveryReady) {
             ModuleDataProvider.getAllAvailableModes(ctx)
         }
         ModalBottomSheet(

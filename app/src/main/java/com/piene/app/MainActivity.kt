@@ -44,6 +44,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -83,20 +84,28 @@ import com.piene.app.ui.screens.SliceSheetRequest
 import com.piene.app.ui.screens.SlidersScreen
 import com.piene.app.ui.screens.SlicesScreen
 import com.piene.app.ui.theme.PieneTheme
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.io.ByteArrayOutputStream
 
 class MainActivity : ComponentActivity() {
-
-    private var incomingPermissionPromptKey by mutableStateOf<String?>(null)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        // Protect Piene's configuration, Shevery grant, and updater UI from tapjacking overlays
+        window.decorView.filterTouchesWhenObscured = true
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            runCatching { window.setHideOverlayWindows(true) }
+        }
         SheveryBridge.connectFast(this)
-        handleIncomingIntent(intent)
 
         setContent {
-            val repo = remember { PieneApplication.get(this).repository }
+            val app = remember { PieneApplication.get(this) }
+            val repo = app.repository
             val config by repo.config.collectAsState()
+            val incomingPermissionPromptKey by app.pendingPermissionPrompt.collectAsState()
 
             PieneTheme(
                 themeMode = config.settings.themeMode,
@@ -105,35 +114,22 @@ class MainActivity : ComponentActivity() {
             ) {
                 PieneAppRoot(
                     incomingPermissionKey = incomingPermissionPromptKey,
-                    onConsumeIncomingPermissionKey = { incomingPermissionPromptKey = null }
+                    onConsumeIncomingPermissionKey = { app.consumePermissionPrompt() }
                 )
             }
         }
     }
 
-    override fun onNewIntent(intent: Intent) {
-        super.onNewIntent(intent)
-        setIntent(intent)
-        handleIncomingIntent(intent)
-    }
-
-    private fun handleIncomingIntent(intent: Intent?) {
-        val key = intent?.getStringExtra(EXTRA_PROMPT_PERMISSION)
-        if (!key.isNullOrBlank()) {
-            incomingPermissionPromptKey = key
-            intent.removeExtra(EXTRA_PROMPT_PERMISSION)
-        }
-    }
-
     companion object {
-        const val EXTRA_PROMPT_PERMISSION = "com.piene.app.EXTRA_PROMPT_PERMISSION"
         const val PROMPT_WRITE_SETTINGS = "write_settings"
+        internal const val MAX_BACKUP_BYTES = 512 * 1024 // 512 KB cap for JSON backup import
 
-        fun createPermissionPromptIntent(context: Context, key: String): Intent =
-            Intent(context, MainActivity::class.java).apply {
-                putExtra(EXTRA_PROMPT_PERMISSION, key)
+        fun createPermissionPromptIntent(context: Context, key: String): Intent {
+            PieneApplication.get(context).requestPermissionPrompt(key)
+            return Intent(context, MainActivity::class.java).apply {
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP)
             }
+        }
     }
 }
 
@@ -254,21 +250,40 @@ private fun PieneAppRoot(
         }
     }
 
-    // Import JSON Backup launcher
+    val ioScope = rememberCoroutineScope()
+
+    // Import JSON Backup launcher (reads bounded <= 512 KB off main thread)
     val importLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.OpenDocument()
     ) { uri ->
         if (uri != null) {
-            runCatching {
-                context.contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }
-                    ?: error("Could not read file")
-            }.mapCatching { raw ->
-                repo.importJson(raw).getOrThrow()
-            }.onSuccess { imported ->
-                PieneOverlayService.syncWithConfig(context, imported)
-                Toast.makeText(context, "Backup restored!", Toast.LENGTH_SHORT).show()
-            }.onFailure {
-                Toast.makeText(context, "Restore failed: ${it.message}", Toast.LENGTH_SHORT).show()
+            ioScope.launch {
+                val importResult = withContext(Dispatchers.IO) {
+                    runCatching {
+                        val raw = context.contentResolver.openInputStream(uri)?.use { input ->
+                            val out = ByteArrayOutputStream()
+                            val buf = ByteArray(8 * 1024)
+                            var total = 0
+                            while (true) {
+                                val read = input.read(buf)
+                                if (read == -1) break
+                                total += read
+                                if (total > MainActivity.MAX_BACKUP_BYTES) {
+                                    error("Backup file is too large (max 512 KB)")
+                                }
+                                out.write(buf, 0, read)
+                            }
+                            out.toString(Charsets.UTF_8.name())
+                        } ?: error("Could not read file")
+                        repo.importJson(raw).getOrThrow()
+                    }
+                }
+                importResult.onSuccess { imported ->
+                    PieneOverlayService.syncWithConfig(context, imported)
+                    Toast.makeText(context, "Backup restored!", Toast.LENGTH_SHORT).show()
+                }.onFailure {
+                    Toast.makeText(context, "Restore failed: ${it.message}", Toast.LENGTH_SHORT).show()
+                }
             }
         }
     }

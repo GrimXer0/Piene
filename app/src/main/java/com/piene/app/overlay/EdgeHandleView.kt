@@ -77,45 +77,72 @@ class EdgeHandleView(
     private val secondaryPaint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val exclusionRect = Rect()
     private val appliedExclusionRect = Rect()
+    private val appliedScreenExclusionRect = Rect()
+    private val screenLoc = IntArray(2)
+    private var activeTouchIgnored = false
 
     fun updateState(newConfig: PieneConfig, newAccent: Int, newOnSurface: Int) {
         this.config = newConfig
         this.accentColor = newAccent
         this.onSurfaceColor = newOnSurface
-        applyGestureExclusion()
+        applyGestureExclusion(force = true)
         invalidate()
+    }
+
+    fun reapplyGestureExclusion() {
+        applyGestureExclusion(force = true)
     }
 
     override fun onAttachedToWindow() {
         super.onAttachedToWindow()
         appliedExclusionRect.setEmpty()
-        applyGestureExclusion()
+        appliedScreenExclusionRect.setEmpty()
+        applyGestureExclusion(force = true)
+        post { applyGestureExclusion(force = true) }
     }
 
     override fun onDetachedFromWindow() {
         appliedExclusionRect.setEmpty()
+        appliedScreenExclusionRect.setEmpty()
         super.onDetachedFromWindow()
+    }
+
+    override fun onWindowVisibilityChanged(visibility: Int) {
+        super.onWindowVisibilityChanged(visibility)
+        if (visibility == VISIBLE) {
+            post { applyGestureExclusion(force = true) }
+        }
     }
 
     override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
         super.onSizeChanged(w, h, oldw, oldh)
-        applyGestureExclusion()
+        applyGestureExclusion(force = true)
     }
 
     override fun onLayout(changed: Boolean, left: Int, top: Int, right: Int, bottom: Int) {
         super.onLayout(changed, left, top, right, bottom)
-        applyGestureExclusion()
+        applyGestureExclusion(force = changed)
     }
 
-    private fun applyGestureExclusion() {
+    private fun applyGestureExclusion(force: Boolean = false) {
         if (!isAttachedToWindow || width <= 0 || height <= 0) return
         // Stay strictly within Android's 200dp per-edge exclusion cap so WMS never clips the top
         val maxBandH = (196f * density).toInt().coerceAtMost(height)
         val top = ((height - maxBandH) / 2).coerceAtLeast(0)
         val bottom = (top + maxBandH).coerceAtMost(height)
         exclusionRect.set(0, top, width, bottom)
-        if (exclusionRect != appliedExclusionRect) {
+
+        getLocationOnScreen(screenLoc)
+        val screenRect = Rect(
+            screenLoc[0] + exclusionRect.left,
+            screenLoc[1] + exclusionRect.top,
+            screenLoc[0] + exclusionRect.right,
+            screenLoc[1] + exclusionRect.bottom
+        )
+
+        if (force || exclusionRect != appliedExclusionRect || screenRect != appliedScreenExclusionRect) {
             appliedExclusionRect.set(exclusionRect)
+            appliedScreenExclusionRect.set(screenRect)
             ViewCompat.setSystemGestureExclusionRects(this, listOf(Rect(exclusionRect)))
         }
     }
@@ -290,6 +317,21 @@ class EdgeHandleView(
     override fun onTouchEvent(event: MotionEvent): Boolean {
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
+                // Ensure the touch point is strictly inside the committed exclusion rect (avoiding
+                // half-open Region.contains() rounding leaks at top/bottom/inner 1px borders).
+                val hasValidExclusion = !appliedExclusionRect.isEmpty
+                val inExcludedY = !hasValidExclusion ||
+                    (event.y >= appliedExclusionRect.top + 1.5f && event.y <= appliedExclusionRect.bottom - 1.5f)
+                val inExcludedX = !hasValidExclusion || if (isRightEdge) {
+                    event.x >= appliedExclusionRect.left + 1.5f
+                } else {
+                    event.x <= appliedExclusionRect.right - 1.5f
+                }
+                if (!inExcludedY || !inExcludedX) {
+                    activeTouchIgnored = true
+                    return false
+                }
+                activeTouchIgnored = false
                 downRawX = event.rawX
                 downRawY = event.rawY
                 downEventTimeMs = event.eventTime
@@ -312,12 +354,13 @@ class EdgeHandleView(
             }
 
             MotionEvent.ACTION_MOVE -> {
+                if (activeTouchIgnored) return false
                 val dx = event.rawX - downRawX
                 val dy = event.rawY - downRawY
                 val distSq = dx * dx + dy * dy
                 if (distSq > maxMoveDistSq) maxMoveDistSq = distSq
                 val inwardDx = if (isRightEdge) -dx else dx
-                val triggerPx = (touchSlop * 0.45f).coerceAtLeast(6f * density)
+                val triggerPx = (touchSlop * 0.55f).coerceAtLeast(7f * density)
 
                 if (!pieOpenedForGesture) {
                     if (inwardDx > triggerPx || (config.settings.holdDelayMs == 0 && abs(dy) > touchSlop * 1.4f && inwardDx > 2f * density)) {
@@ -332,6 +375,10 @@ class EdgeHandleView(
             }
 
             MotionEvent.ACTION_UP -> {
+                if (activeTouchIgnored) {
+                    activeTouchIgnored = false
+                    return false
+                }
                 holdRunnable?.let { mainHandler.removeCallbacks(it) }
                 if (pieOpenedForGesture) {
                     onDragRelease(event.rawX, event.rawY)
@@ -347,6 +394,7 @@ class EdgeHandleView(
             }
 
             MotionEvent.ACTION_CANCEL -> {
+                activeTouchIgnored = false
                 holdRunnable?.let { mainHandler.removeCallbacks(it) }
                 if (pieOpenedForGesture) {
                     onDragCancel()

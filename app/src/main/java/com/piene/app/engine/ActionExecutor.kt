@@ -1,6 +1,7 @@
 package com.piene.app.engine
 
 import android.accessibilityservice.AccessibilityService
+import android.app.KeyguardManager
 import android.app.NotificationManager
 import android.content.Context
 import android.content.Intent
@@ -141,6 +142,26 @@ object ActionExecutor {
         }.getOrDefault(false)
     }
 
+    private fun isDeviceLocked(context: Context): Boolean {
+        val km = context.getSystemService(Context.KEYGUARD_SERVICE) as? KeyguardManager
+        return km?.isKeyguardLocked == true
+    }
+
+    private fun isAllowedOnLockScreen(action: BuiltInAction): Boolean {
+        return when (action) {
+            BuiltInAction.LOCK_SCREEN,
+            BuiltInAction.FLASHLIGHT,
+            BuiltInAction.MEDIA_PLAY_PAUSE,
+            BuiltInAction.MEDIA_NEXT,
+            BuiltInAction.MEDIA_PREVIOUS,
+            BuiltInAction.VOLUME_UP,
+            BuiltInAction.VOLUME_DOWN,
+            BuiltInAction.MEDIA_MUTE,
+            BuiltInAction.SOUND_MODE -> true
+            else -> false
+        }
+    }
+
     fun executeSlice(context: Context, slice: PieSliceItem) {
         when (slice.kind) {
             SliceKind.ACTION -> {
@@ -148,10 +169,18 @@ object ActionExecutor {
                 executeAction(context, action)
             }
             SliceKind.APP -> {
+                if (isDeviceLocked(context)) {
+                    toast(context, "Unlock device first")
+                    return
+                }
                 val pkg = slice.appPackage ?: return
                 launchApp(context, pkg)
             }
             SliceKind.SHORTCUT -> {
+                if (isDeviceLocked(context)) {
+                    toast(context, "Unlock device first")
+                    return
+                }
                 launchShortcut(
                     context = context,
                     packageName = slice.appPackage,
@@ -166,6 +195,10 @@ object ActionExecutor {
     }
 
     fun executeAction(context: Context, action: BuiltInAction) {
+        if (isDeviceLocked(context) && !isAllowedOnLockScreen(action)) {
+            toast(context, "Unlock device first")
+            return
+        }
         val acc = PieneAccessibilityService.instance
         when (action) {
             BuiltInAction.BACK -> requireAccessibility(context, acc) {
@@ -369,11 +402,19 @@ object ActionExecutor {
             BuiltInAction.MEDIA_PLAY_PAUSE -> dispatchMediaKey(context, KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE)
             BuiltInAction.MEDIA_NEXT -> dispatchMediaKey(context, KeyEvent.KEYCODE_MEDIA_NEXT)
             BuiltInAction.MEDIA_PREVIOUS -> dispatchMediaKey(context, KeyEvent.KEYCODE_MEDIA_PREVIOUS)
-            BuiltInAction.MEDIA_OUTPUT -> openPanel(
-                context,
-                "com.android.systemui.action.LAUNCH_MEDIA_OUTPUT_DIALOG",
-                Settings.ACTION_SOUND_SETTINGS
-            )
+            BuiltInAction.MEDIA_OUTPUT -> {
+                val mediaDialog = Intent("com.android.systemui.action.LAUNCH_MEDIA_OUTPUT_DIALOG").apply {
+                    setPackage("com.android.systemui")
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+                val opened = runCatching {
+                    context.startActivity(mediaDialog)
+                    true
+                }.getOrDefault(false)
+                if (!opened) {
+                    startActionIntent(context, Settings.ACTION_SOUND_SETTINGS)
+                }
+            }
 
             // Text actions
             BuiltInAction.PAGE_UP -> runSheveryAction(context, "Page up") {
@@ -452,16 +493,20 @@ object ActionExecutor {
             }
             BuiltInAction.DEV_WIRELESS_DEBUGGING -> toggleGlobalSetting(context, "Wireless debugging", "adb_wifi_enabled")
             BuiltInAction.DEV_STAY_AWAKE -> runSheveryAction(context, "Stay awake while charging") {
-                SheveryBridge.execFast(
-                    context,
-                    "sh", "-c",
-                    "cur=\$(settings get global stay_on_while_plugged_in); if [ \"\$cur\" = \"0\" ] || [ \"\$cur\" = \"null\" ]; then settings put global stay_on_while_plugged_in 7; else settings put global stay_on_while_plugged_in 0; fi"
-                )
+                val cur = SheveryBridge.execFast(context, "settings", "get", "global", "stay_on_while_plugged_in")
+                    .getOrElse { return@runSheveryAction Result.failure(it) }
+                    .trim()
+                val next = if (cur == "0" || cur == "null" || cur.isBlank()) "7" else "0"
+                SheveryBridge.execFast(context, "settings", "put", "global", "stay_on_while_plugged_in", next)
             }
         }
     }
 
     fun launchApp(context: Context, packageName: String) {
+        if (isDeviceLocked(context)) {
+            toast(context, "Unlock device first")
+            return
+        }
         val intent = context.packageManager.getLaunchIntentForPackage(packageName)
         if (intent != null) {
             intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
@@ -473,6 +518,10 @@ object ActionExecutor {
     }
 
     fun openAppInfo(context: Context, packageName: String) {
+        if (isDeviceLocked(context)) {
+            toast(context, "Unlock device first")
+            return
+        }
         val intent = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
             data = Uri.fromParts("package", packageName, null)
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
@@ -498,47 +547,47 @@ object ActionExecutor {
             }
         }
 
-        // 2. Try parsed Intent URI directly
+        // 2. Try parsed Intent URI directly after strict sanitization (no Shevery escalation)
         if (!intentUri.isNullOrBlank()) {
             val parsed = runCatching {
-                Intent.parseUri(intentUri, Intent.URI_INTENT_SCHEME).apply {
-                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                }
+                Intent.parseUri(intentUri, Intent.URI_INTENT_SCHEME)
             }.getOrNull()
-            if (parsed != null) {
+            if (parsed != null && isSafeShortcutIntent(context, parsed, packageName)) {
+                parsed.selector = null
+                parsed.clipData = null
+                parsed.sourceBounds = null
+                parsed.flags = parsed.flags and (
+                    Intent.FLAG_GRANT_READ_URI_PERMISSION or
+                        Intent.FLAG_GRANT_WRITE_URI_PERMISSION or
+                        Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION or
+                        Intent.FLAG_GRANT_PREFIX_URI_PERMISSION
+                    ).inv()
+                if (parsed.component == null && !packageName.isNullOrBlank()) {
+                    parsed.setPackage(packageName)
+                }
+                parsed.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                 val started = runCatching {
                     context.startActivity(parsed)
                     true
                 }.getOrDefault(false)
                 if (started) return
-
-                // 3. Fallback via Shevery am start for non-exported shortcut activities
-                scope.launch {
-                    val comp = parsed.component?.flattenToShortString()
-                    val cmd = if (comp != null) {
-                        arrayOf("am", "start", "-n", comp)
-                    } else if (!parsed.action.isNullOrBlank()) {
-                        arrayOf("am", "start", "-a", parsed.action!!)
-                    } else {
-                        null
-                    }
-                    val res = if (cmd != null) SheveryBridge.execFast(context, *cmd) else Result.failure(Exception())
-                    if (res.isFailure) {
-                        if (!packageName.isNullOrBlank()) {
-                            launchApp(context, packageName)
-                        } else {
-                            toast(context, "Couldn't launch shortcut (enable Shevery for private shortcuts)")
-                        }
-                    }
-                }
-                return
             }
         }
 
-        // 4. Final fallback: launch the parent app
+        // 3. Final fallback: launch the parent app
         if (!packageName.isNullOrBlank()) {
             launchApp(context, packageName)
         }
+    }
+
+    private fun isSafeShortcutIntent(context: Context, intent: Intent, expectedPackage: String?): Boolean {
+        if (expectedPackage.isNullOrBlank() || expectedPackage == context.packageName) return false
+        val targetPkg = intent.component?.packageName ?: intent.`package`
+        if (targetPkg == context.packageName) return false
+        if (targetPkg != null && targetPkg != expectedPackage) return false
+        val scheme = intent.data?.scheme?.lowercase()
+        if (scheme == "content" || scheme == "file") return false
+        return true
     }
 
     fun readSliderFraction(context: Context, kind: SliderKind): Float {
@@ -562,9 +611,11 @@ object ActionExecutor {
 
     fun writeSliderFraction(context: Context, kind: SliderKind, fraction: Float) {
         val clamped = fraction.coerceIn(0f, 1f)
+        val locked = isDeviceLocked(context)
         when (kind) {
             SliderKind.OFF -> Unit
             SliderKind.BRIGHTNESS -> {
+                if (locked) return
                 val linear = Math.pow(clamped.toDouble(), 1.5).toFloat()
                 val value = Math.round(linear * 255f).coerceIn(0, 255)
                 if (Settings.System.canWrite(context)) {
@@ -587,10 +638,10 @@ object ActionExecutor {
                 }
             }
             SliderKind.MEDIA_VOLUME -> writeStreamFraction(context, AudioManager.STREAM_MUSIC, clamped)
-            SliderKind.RING_VOLUME -> writeStreamFraction(context, AudioManager.STREAM_RING, clamped)
-            SliderKind.ALARM_VOLUME -> writeStreamFraction(context, AudioManager.STREAM_ALARM, clamped)
+            SliderKind.RING_VOLUME -> if (!locked) writeStreamFraction(context, AudioManager.STREAM_RING, clamped)
+            SliderKind.ALARM_VOLUME -> if (!locked) writeStreamFraction(context, AudioManager.STREAM_ALARM, clamped)
             SliderKind.FLASHLIGHT -> writeFlashlightFraction(context, clamped)
-            SliderKind.MEDIA_SEEK -> writeMediaSeekFraction(context, clamped)
+            SliderKind.MEDIA_SEEK -> if (!locked) writeMediaSeekFraction(context, clamped)
         }
     }
 
@@ -743,43 +794,34 @@ object ActionExecutor {
         }
     }
 
-    private fun toggleSecureSetting(context: Context, label: String, key: String) {
+    private fun toggleSetting(context: Context, label: String, namespace: String, key: String) {
         runSheveryAction(context, label) {
-            SheveryBridge.execFast(
-                context,
-                "sh", "-c",
-                "cur=\$(settings get secure $key); if [ \"\$cur\" = \"1\" ]; then settings put secure $key 0; else settings put secure $key 1; fi"
-            )
+            val cur = SheveryBridge.execFast(context, "settings", "get", namespace, key)
+                .getOrElse { return@runSheveryAction Result.failure(it) }
+                .trim()
+            val next = if (cur == "1") "0" else "1"
+            SheveryBridge.execFast(context, "settings", "put", namespace, key, next)
         }
     }
 
-    private fun toggleSystemSetting(context: Context, label: String, key: String) {
-        runSheveryAction(context, label) {
-            SheveryBridge.execFast(
-                context,
-                "sh", "-c",
-                "cur=\$(settings get system $key); if [ \"\$cur\" = \"1\" ]; then settings put system $key 0; else settings put system $key 1; fi"
-            )
-        }
-    }
+    private fun toggleSecureSetting(context: Context, label: String, key: String) =
+        toggleSetting(context, label, "secure", key)
 
-    private fun toggleGlobalSetting(context: Context, label: String, key: String) {
-        runSheveryAction(context, label) {
-            SheveryBridge.execFast(
-                context,
-                "sh", "-c",
-                "cur=\$(settings get global $key); if [ \"\$cur\" = \"1\" ]; then settings put global $key 0; else settings put global $key 1; fi"
-            )
-        }
-    }
+    private fun toggleSystemSetting(context: Context, label: String, key: String) =
+        toggleSetting(context, label, "system", key)
+
+    private fun toggleGlobalSetting(context: Context, label: String, key: String) =
+        toggleSetting(context, label, "global", key)
 
     private fun toggleSysProp(context: Context, label: String, prop: String, onVal: String, offVal: String) {
         runSheveryAction(context, label) {
-            SheveryBridge.execFast(
-                context,
-                "sh", "-c",
-                "cur=\$(getprop $prop); if [ \"\$cur\" = \"$onVal\" ]; then setprop $prop $offVal; else setprop $prop $onVal; fi; service call activity 1599295570"
-            )
+            val cur = SheveryBridge.execFast(context, "getprop", prop)
+                .getOrElse { return@runSheveryAction Result.failure(it) }
+                .trim()
+            val next = if (cur == onVal) offVal else onVal
+            val putRes = SheveryBridge.execFast(context, "setprop", prop, next)
+            if (putRes.isFailure) return@runSheveryAction putRes
+            SheveryBridge.execFast(context, "service", "call", "activity", "1599295570")
         }
     }
 
