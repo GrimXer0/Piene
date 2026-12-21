@@ -135,7 +135,7 @@ object PieMenuGeometry {
             return
         }
         val alpha = ((shadowPercent / 100f) * 145f * alphaMul).toInt().coerceIn(0, 185)
-        val radius = (1.5f + (shadowSoftnessPercent / 100f) * 16f) * unitPx
+        val radius = (1.5f + (shadowSoftnessPercent / 100f) * 10.5f).coerceAtMost(12f) * unitPx
         val dy = (1.2f + (shadowSoftnessPercent / 100f) * 3.8f) * unitPx
         paint.setShadowLayer(radius.coerceAtLeast(0.5f), 0f, dy, Color.argb(alpha, 0, 0, 0))
     }

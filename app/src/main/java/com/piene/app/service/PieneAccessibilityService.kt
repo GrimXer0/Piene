@@ -101,9 +101,15 @@ class PieneAccessibilityService : AccessibilityService() {
     private var rightHandle: EdgeHandleView? = null
     private var leftHandleLp: WindowManager.LayoutParams? = null
     private var rightHandleLp: WindowManager.LayoutParams? = null
+    private var leftHandleLayoutKey: HandleLayoutKey? = null
+    private var rightHandleLayoutKey: HandleLayoutKey? = null
     private var pieOverlay: PieOverlayView? = null
     private var pieOverlayLp: WindowManager.LayoutParams? = null
     private var makePieTouchableRunnable: Runnable? = null
+
+    private val appCategoryCache = android.util.LruCache<String, Int>(128)
+    private var cachedColorKey: OverlayColorKey? = null
+    private var cachedOverlayColors: QuadColors? = null
 
     private val mainHandler = Handler(Looper.getMainLooper())
     private var isPassingThroughTap = false
@@ -165,6 +171,10 @@ class PieneAccessibilityService : AccessibilityService() {
 
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)
+        cachedColorKey = null
+        cachedOverlayColors = null
+        leftHandleLayoutKey = null
+        rightHandleLayoutKey = null
         refreshOverlaysForCurrentContext()
     }
 
@@ -277,9 +287,11 @@ class PieneAccessibilityService : AccessibilityService() {
             if (fgPkg in SENSITIVE_SYSTEM_PACKAGES) return true
             if (fgPkg in cfg.settings.excludedPackages) return true
             if (cfg.settings.pauseForGames || cfg.settings.pauseForVideo) {
-                val category = runCatching {
+                val category = appCategoryCache.get(fgPkg) ?: runCatching {
                     packageManager.getApplicationInfo(fgPkg, 0).category
-                }.getOrDefault(ApplicationInfo.CATEGORY_UNDEFINED)
+                }.getOrDefault(ApplicationInfo.CATEGORY_UNDEFINED).also {
+                    appCategoryCache.put(fgPkg, it)
+                }
                 if (cfg.settings.pauseForGames && category == ApplicationInfo.CATEGORY_GAME) return true
                 if (cfg.settings.pauseForVideo && category == ApplicationInfo.CATEGORY_VIDEO) return true
             }
@@ -287,9 +299,42 @@ class PieneAccessibilityService : AccessibilityService() {
         return false
     }
 
+    private data class OverlayColorKey(
+        val themeMode: AppThemeMode,
+        val dynamicTheme: Boolean,
+        val seedIndex: Int,
+        val nightMask: Int
+    )
+
+    private data class HandleLayoutKey(
+        val isRight: Boolean,
+        val lenDp: Int,
+        val thickDp: Int,
+        val heightPct: Int,
+        val shape: com.piene.app.model.HandleShape,
+        val colorMode: com.piene.app.model.HandleColorMode,
+        val customColorArgb: Long,
+        val visibilityPercent: Int,
+        val holdDelayMs: Int,
+        val accent: Int,
+        val onSurface: Int,
+        val screenW: Int,
+        val screenH: Int,
+        val sysGestureEdgePx: Int
+    )
+
     private fun resolveOverlayColors(cfg: PieneConfig): QuadColors {
-        val isSystemDark = (resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==
-            Configuration.UI_MODE_NIGHT_YES
+        val nightMask = resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK
+        val key = OverlayColorKey(
+            themeMode = cfg.settings.themeMode,
+            dynamicTheme = cfg.settings.dynamicTheme,
+            seedIndex = cfg.settings.seedIndex,
+            nightMask = nightMask
+        )
+        if (cachedColorKey == key) {
+            cachedOverlayColors?.let { return it }
+        }
+        val isSystemDark = nightMask == Configuration.UI_MODE_NIGHT_YES
         val darkTheme = when (cfg.settings.themeMode) {
             AppThemeMode.LIGHT -> false
             AppThemeMode.DARK -> true
@@ -313,12 +358,15 @@ class PieneAccessibilityService : AccessibilityService() {
         } else {
             scheme.onSurface.toArgbInt()
         }
-        return QuadColors(
+        val resolved = QuadColors(
             accent = scheme.primary.toArgbInt(),
             onAccent = scheme.onPrimary.toArgbInt(),
             surface = surfaceInt,
             onSurface = onSurfaceInt
         )
+        cachedColorKey = key
+        cachedOverlayColors = resolved
+        return resolved
     }
 
     private data class QuadColors(
@@ -335,6 +383,8 @@ class PieneAccessibilityService : AccessibilityService() {
         } else {
             leftHandle?.let { safeRemoveView(it) }
             leftHandle = null
+            leftHandleLp = null
+            leftHandleLayoutKey = null
         }
 
         if (cfg.handle.rightEdgeEnabled) {
@@ -342,6 +392,8 @@ class PieneAccessibilityService : AccessibilityService() {
         } else {
             rightHandle?.let { safeRemoveView(it) }
             rightHandle = null
+            rightHandleLp = null
+            rightHandleLayoutKey = null
         }
 
         _activeHandlesCount.value = (if (leftHandle != null) 1 else 0) + (if (rightHandle != null) 1 else 0)
@@ -353,7 +405,7 @@ class PieneAccessibilityService : AccessibilityService() {
         cfg: PieneConfig,
         colors: QuadColors
     ): EdgeHandleView? {
-        val (_, screenH) = getScreenSize()
+        val (screenW, screenH) = getScreenSize()
         val density = resources.displayMetrics.density
         val h = cfg.handle
 
@@ -368,6 +420,28 @@ class PieneAccessibilityService : AccessibilityService() {
             if (isRight) insets.right else insets.left
         } else {
             0
+        }
+
+        val layoutKey = HandleLayoutKey(
+            isRight = isRight,
+            lenDp = lenDp,
+            thickDp = thickDp,
+            heightPct = heightPct,
+            shape = h.shape,
+            colorMode = h.colorMode,
+            customColorArgb = h.customColorArgb,
+            visibilityPercent = h.visibilityPercent,
+            holdDelayMs = cfg.settings.holdDelayMs,
+            accent = colors.accent,
+            onSurface = colors.onSurface,
+            screenW = screenW,
+            screenH = screenH,
+            sysGestureEdgePx = sysGestureEdgePx
+        )
+        val prevKey = if (isRight) rightHandleLayoutKey else leftHandleLayoutKey
+        if (existing != null && existing.isAttachedToWindow && prevKey == layoutKey) {
+            // Nothing about this handle's size, position, appearance, or display metrics changed
+            return existing
         }
         val touchWidthPx = maxOf(
             (thickDp.coerceIn(24, 48) * density).toInt(),
@@ -407,7 +481,13 @@ class PieneAccessibilityService : AccessibilityService() {
             }
         }
 
-        if (isRight) rightHandleLp = lp else leftHandleLp = lp
+        if (isRight) {
+            rightHandleLp = lp
+            rightHandleLayoutKey = layoutKey
+        } else {
+            leftHandleLp = lp
+            leftHandleLayoutKey = layoutKey
+        }
 
         if (existing != null) {
             existing.updateState(cfg, colors.accent, colors.onSurface)
@@ -513,9 +593,10 @@ class PieneAccessibilityService : AccessibilityService() {
     private fun dismissPieOverlay() {
         makePieTouchableRunnable?.let { mainHandler.removeCallbacks(it) }
         makePieTouchableRunnable = null
-        pieOverlay?.let { safeRemoveView(it) }
+        val old = pieOverlay
         pieOverlay = null
         pieOverlayLp = null
+        old?.let { safeRemoveView(it) }
         leftHandle?.setPieOpen(false)
         rightHandle?.setPieOpen(false)
     }
@@ -590,9 +671,11 @@ class PieneAccessibilityService : AccessibilityService() {
         leftHandle?.let { safeRemoveView(it) }
         leftHandle = null
         leftHandleLp = null
+        leftHandleLayoutKey = null
         rightHandle?.let { safeRemoveView(it) }
         rightHandle = null
         rightHandleLp = null
+        rightHandleLayoutKey = null
         _activeHandlesCount.value = 0
     }
 

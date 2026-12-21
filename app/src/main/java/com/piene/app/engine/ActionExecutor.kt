@@ -31,7 +31,9 @@ import com.piene.app.service.PieneAccessibilityService
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -43,6 +45,24 @@ object ActionExecutor {
     @Volatile
     var isFlashlightOn: Boolean = false
         private set
+
+    @Volatile
+    private var cachedFlashCameraId: String? = null
+    @Volatile
+    private var cachedFlashCameraResolved: Boolean = false
+    @Volatile
+    private var cachedMaxTorchLevel: Int = -1
+
+    @Volatile
+    private var lastWrittenBrightness: Int = -1
+    @Volatile
+    private var lastWrittenTorchLevel: Int = -1
+    @Volatile
+    private var lastMediaSeekDispatchMs: Long = 0L
+
+    @Volatile
+    private var pendingSheveryBrightness: Int = -1
+    private var sheveryBrightnessJob: Job? = null
 
     fun ensureTorchCallback(context: Context) {
         if (!torchCallbackRegistered.compareAndSet(false, true)) return
@@ -618,6 +638,8 @@ object ActionExecutor {
                 if (locked) return
                 val linear = Math.pow(clamped.toDouble(), 1.5).toFloat()
                 val value = Math.round(linear * 255f).coerceIn(0, 255)
+                if (value == lastWrittenBrightness) return
+                lastWrittenBrightness = value
                 if (Settings.System.canWrite(context)) {
                     runCatching {
                         Settings.System.putInt(
@@ -632,9 +654,7 @@ object ActionExecutor {
                         )
                     }
                 } else if (SheveryBridge.status.value.isReady) {
-                    scope.launch {
-                        SheveryBridge.setBrightnessViaShell(context, value)
-                    }
+                    scheduleCoalescedSheveryBrightness(context.applicationContext, value)
                 }
             }
             SliderKind.MEDIA_VOLUME -> writeStreamFraction(context, AudioManager.STREAM_MUSIC, clamped)
@@ -652,10 +672,28 @@ object ActionExecutor {
         return (cur.toFloat() / max.toFloat()).coerceIn(0f, 1f)
     }
 
+    private fun scheduleCoalescedSheveryBrightness(appContext: Context, value: Int) {
+        pendingSheveryBrightness = value
+        if (sheveryBrightnessJob?.isActive == true) return
+        sheveryBrightnessJob = scope.launch(Dispatchers.IO) {
+            while (true) {
+                val target = pendingSheveryBrightness
+                if (target < 0) break
+                pendingSheveryBrightness = -1
+                if (!isDeviceLocked(appContext)) {
+                    SheveryBridge.setBrightnessViaShell(appContext, target)
+                }
+                delay(45L)
+                if (pendingSheveryBrightness < 0) break
+            }
+        }
+    }
+
     private fun writeStreamFraction(context: Context, stream: Int, fraction: Float) {
         val am = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return
         val max = am.getStreamMaxVolume(stream).coerceAtLeast(1)
         val target = (fraction * max).toInt().coerceIn(0, max)
+        if (am.getStreamVolume(stream) == target) return
         runCatching {
             am.setStreamVolume(stream, target, 0)
         }
@@ -826,13 +864,27 @@ object ActionExecutor {
     }
 
     private fun findFlashCameraId(cm: CameraManager): String? {
-        return cm.cameraIdList.firstOrNull { id ->
+        if (cachedFlashCameraResolved) return cachedFlashCameraId
+        val found = cm.cameraIdList.firstOrNull { id ->
             val chars = cm.getCameraCharacteristics(id)
             chars.get(CameraCharacteristics.FLASH_INFO_AVAILABLE) == true &&
                 chars.get(CameraCharacteristics.LENS_FACING) == CameraCharacteristics.LENS_FACING_BACK
         } ?: cm.cameraIdList.firstOrNull { id ->
             cm.getCameraCharacteristics(id).get(CameraCharacteristics.FLASH_INFO_AVAILABLE) == true
         }
+        cachedFlashCameraId = found
+        cachedFlashCameraResolved = true
+        return found
+    }
+
+    private fun resolveMaxTorchLevel(cm: CameraManager, id: String): Int {
+        if (cachedMaxTorchLevel >= 1) return cachedMaxTorchLevel
+        val max = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            cm.getCameraCharacteristics(id)
+                .get(CameraCharacteristics.FLASH_INFO_STRENGTH_MAXIMUM_LEVEL) ?: 1
+        } else 1
+        cachedMaxTorchLevel = max.coerceAtLeast(1)
+        return cachedMaxTorchLevel
     }
 
     private fun readFlashlightFraction(context: Context): Float {
@@ -841,8 +893,7 @@ object ActionExecutor {
             val cm = context.getSystemService(Context.CAMERA_SERVICE) as? CameraManager ?: return 1f
             return runCatching {
                 val id = findFlashCameraId(cm) ?: return 1f
-                val max = cm.getCameraCharacteristics(id)
-                    .get(CameraCharacteristics.FLASH_INFO_STRENGTH_MAXIMUM_LEVEL) ?: 1
+                val max = resolveMaxTorchLevel(cm, id)
                 if (max <= 1) return 1f
                 val cur = cm.getTorchStrengthLevel(id)
                 (cur.toFloat() / max.toFloat()).coerceIn(0f, 1f)
@@ -856,30 +907,40 @@ object ActionExecutor {
         runCatching {
             val id = findFlashCameraId(cm) ?: return
             if (fraction <= 0.03f) {
-                cm.setTorchMode(id, false)
-                isFlashlightOn = false
+                if (isFlashlightOn || lastWrittenTorchLevel != 0) {
+                    cm.setTorchMode(id, false)
+                    isFlashlightOn = false
+                    lastWrittenTorchLevel = 0
+                }
                 return
             }
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                val max = cm.getCameraCharacteristics(id)
-                    .get(CameraCharacteristics.FLASH_INFO_STRENGTH_MAXIMUM_LEVEL) ?: 1
+                val max = resolveMaxTorchLevel(cm, id)
                 if (max > 1) {
                     val level = (fraction * max).toInt().coerceIn(1, max)
+                    if (level == lastWrittenTorchLevel && isFlashlightOn) return
                     cm.turnOnTorchWithStrengthLevel(id, level)
                     isFlashlightOn = true
+                    lastWrittenTorchLevel = level
                     return
                 }
             }
-            cm.setTorchMode(id, true)
-            isFlashlightOn = true
+            if (!isFlashlightOn) {
+                cm.setTorchMode(id, true)
+                isFlashlightOn = true
+                lastWrittenTorchLevel = 1
+            }
         }
     }
 
     private fun readMediaSeekFraction(context: Context): Float {
-        return ModuleDataProvider.getNowPlayingSnapshot(context).progressFraction
+        return ModuleDataProvider.getActiveMediaProgressFraction(context)
     }
 
     private fun writeMediaSeekFraction(context: Context, fraction: Float) {
+        val now = SystemClock.uptimeMillis()
+        if (now - lastMediaSeekDispatchMs < 120L) return
+        lastMediaSeekDispatchMs = now
         ModuleDataProvider.seekActiveMedia(context, fraction)
     }
 

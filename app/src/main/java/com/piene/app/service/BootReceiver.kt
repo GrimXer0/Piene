@@ -7,6 +7,7 @@ import com.piene.app.PieneApplication
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 class BootReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
@@ -15,11 +16,13 @@ class BootReceiver : BroadcastReceiver() {
         ) {
             val pendingResult = goAsync()
             val app = PieneApplication.get(context)
-            CoroutineScope(Dispatchers.Main).launch {
+            CoroutineScope(Dispatchers.IO).launch {
                 try {
                     val cfg = app.repository.loadInitial()
                     if (cfg.enabled && !cfg.paused) {
-                        PieneOverlayService.syncWithConfig(context, cfg)
+                        withContext(Dispatchers.Main) {
+                            PieneOverlayService.syncWithConfig(context, cfg)
+                        }
                     }
                 } finally {
                     pendingResult.finish()

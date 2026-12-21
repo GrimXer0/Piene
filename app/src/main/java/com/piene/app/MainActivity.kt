@@ -53,6 +53,7 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.lifecycleScope
 import com.piene.app.engine.AppUpdater
 import com.piene.app.engine.SheveryBridge
 import com.piene.app.engine.UpdateState
@@ -65,6 +66,7 @@ import com.piene.app.model.SliderKind
 import com.piene.app.service.PieneAccessibilityService
 import com.piene.app.service.PieneNotificationListenerService
 import com.piene.app.service.PieneOverlayService
+import com.piene.app.service.PieneTileService
 import com.piene.app.ui.components.MainTab
 import com.piene.app.ui.components.PieneFloatingBottomBar
 import com.piene.app.ui.components.PienePermissionKind
@@ -99,7 +101,9 @@ class MainActivity : ComponentActivity() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             runCatching { window.setHideOverlayWindows(true) }
         }
-        SheveryBridge.connectFast(this)
+        lifecycleScope.launch(Dispatchers.IO) {
+            SheveryBridge.connectFast(applicationContext)
+        }
 
         setContent {
             val app = remember { PieneApplication.get(this) }
@@ -297,8 +301,10 @@ private fun PieneAppRoot(
             PackageManager.PERMISSION_GRANTED
         hasDndAccess = context.getSystemService(NotificationManager::class.java)?.isNotificationPolicyAccessGranted == true
         ignoringBatteryOpt = isBatteryOptIgnored(context)
-        SheveryBridge.connectFast(context)
-        PieneOverlayService.syncWithConfig(context, repo.config.value)
+        ioScope.launch(Dispatchers.IO) {
+            SheveryBridge.connectFast(context.applicationContext)
+        }
+        PieneTileService.requestUpdate(context)
     }
 
     DisposableEffect(lifecycleOwner) {
@@ -465,11 +471,10 @@ private fun PieneAppRoot(
         }
     }
 
-    // Keep live Accessibility overlay synced whenever config or service state changes
-    LaunchedEffect(config, hasAccessibility) {
-        if (hasAccessibility) {
-            PieneOverlayService.syncWithConfig(context, config)
-        }
+    // Keep QS tile synced only when active/paused/accessibility state changes
+    // (PieneAccessibilityService collects repo.config directly without redundant relayouts)
+    LaunchedEffect(config.enabled, config.paused, hasAccessibility) {
+        PieneTileService.requestUpdate(context)
     }
 
     fun requestOverlayPermission() {

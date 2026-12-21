@@ -161,9 +161,10 @@ object ModuleDataProvider {
         val artist = meta?.getString(MediaMetadata.METADATA_KEY_ARTIST)
             ?: meta?.getString(MediaMetadata.METADATA_KEY_ALBUM_ARTIST)
             ?: ""
-        val artwork = meta?.getBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART)
+        val rawArtwork = meta?.getBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART)
             ?: meta?.getBitmap(MediaMetadata.METADATA_KEY_ART)
             ?: meta?.getBitmap(MediaMetadata.METADATA_KEY_DISPLAY_ICON)
+        val artwork = rawArtwork?.let { downscaleArtwork(it, 192) }
         val durationMs = (meta?.getLong(MediaMetadata.METADATA_KEY_DURATION) ?: 0L).coerceAtLeast(0L)
         val rawPos = state?.position ?: 0L
         val computedPos = if (isPlaying && state != null && state.lastPositionUpdateTime > 0L) {
@@ -236,6 +237,33 @@ object ModuleDataProvider {
             playbackSpeed = state?.playbackSpeed?.takeIf { it > 0f } ?: 1f,
             capturedElapsedRealtimeMs = SystemClock.elapsedRealtime()
         )
+    }
+
+    private fun downscaleArtwork(src: Bitmap, maxDim: Int): Bitmap {
+        val w = src.width
+        val h = src.height
+        if (w <= maxDim && h <= maxDim) return src
+        val scale = maxDim.toFloat() / maxOf(w, h).toFloat()
+        val nw = (w * scale).toInt().coerceAtLeast(1)
+        val nh = (h * scale).toInt().coerceAtLeast(1)
+        return runCatching { Bitmap.createScaledBitmap(src, nw, nh, true) }.getOrDefault(src)
+    }
+
+    fun getActiveMediaProgressFraction(context: Context): Float {
+        if (isDeviceLocked(context)) return 0f
+        val controller = getActiveMediaController(context) ?: return 0f
+        val state = controller.playbackState ?: return 0f
+        val durationMs = (controller.metadata?.getLong(MediaMetadata.METADATA_KEY_DURATION) ?: 0L).coerceAtLeast(0L)
+        if (durationMs <= 0L) return 0f
+        val isPlaying = state.state == PlaybackState.STATE_PLAYING
+        val rawPos = state.position.coerceAtLeast(0L)
+        val computedPos = if (isPlaying && state.lastPositionUpdateTime > 0L) {
+            val elapsed = (SystemClock.elapsedRealtime() - state.lastPositionUpdateTime).coerceAtLeast(0L)
+            (rawPos + (elapsed * state.playbackSpeed).toLong()).coerceIn(0L, durationMs)
+        } else {
+            rawPos.coerceIn(0L, durationMs)
+        }
+        return (computedPos.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f)
     }
 
     fun seekActiveMedia(context: Context, fraction: Float) {

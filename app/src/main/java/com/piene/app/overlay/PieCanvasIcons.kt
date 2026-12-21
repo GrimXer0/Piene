@@ -37,6 +37,9 @@ object PieCanvasIcons {
         style = Paint.Style.FILL
     }
     private val bitmapPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+    private val reusableClipPath = Path()
+    private val reusableDstRect = RectF()
+    private val reusableSrcRect = Rect()
 
     fun drawSliceIcon(
         context: Context,
@@ -52,9 +55,9 @@ object PieCanvasIcons {
             SliceKind.APP, SliceKind.SHORTCUT -> {
                 val pkg = slice.appPackage
                 if (!pkg.isNullOrBlank()) {
-                    val drawable = AppAndShortcutRepository.loadAppIcon(context, pkg)
-                    if (drawable != null) {
-                        drawDrawableClippedCircle(canvas, drawable, cx, cy, sizePx * 0.56f)
+                    val bmp = AppAndShortcutRepository.loadAppIconBitmap(context, pkg)
+                    if (bmp != null) {
+                        drawBitmapClippedCircle(canvas, bmp, cx, cy, sizePx * 0.56f)
                         return
                     }
                 }
@@ -96,9 +99,9 @@ object PieCanvasIcons {
         tintColor: Int
     ) {
         if (node.glyph == ModuleDataProvider.RadialGlyph.APP_ICON && !node.appPackage.isNullOrBlank()) {
-            val drawable = AppAndShortcutRepository.loadAppIcon(context, node.appPackage)
-            if (drawable != null) {
-                drawDrawableClippedCircle(canvas, drawable, cx, cy, sizePx * 0.60f)
+            val bmp = AppAndShortcutRepository.loadAppIconBitmap(context, node.appPackage)
+            if (bmp != null) {
+                drawBitmapClippedCircle(canvas, bmp, cx, cy, sizePx * 0.60f)
                 return
             }
         }
@@ -201,10 +204,11 @@ object PieCanvasIcons {
         cy: Float,
         radius: Float
     ) {
-        val clip = Path().apply { addCircle(cx, cy, radius, Path.Direction.CW) }
+        reusableClipPath.rewind()
+        reusableClipPath.addCircle(cx, cy, radius, Path.Direction.CW)
         val r = radius.toInt().coerceAtLeast(1)
         canvas.save()
-        canvas.clipPath(clip)
+        canvas.clipPath(reusableClipPath)
         drawable.setBounds((cx - r).toInt(), (cy - r).toInt(), (cx + r).toInt(), (cy + r).toInt())
         drawable.draw(canvas)
         canvas.restore()
@@ -218,16 +222,17 @@ object PieCanvasIcons {
         radius: Float,
         alpha: Int = 255
     ) {
-        val clip = Path().apply { addCircle(cx, cy, radius, Path.Direction.CW) }
-        val dst = RectF(cx - radius, cy - radius, cx + radius, cy + radius)
+        reusableClipPath.rewind()
+        reusableClipPath.addCircle(cx, cy, radius, Path.Direction.CW)
+        reusableDstRect.set(cx - radius, cy - radius, cx + radius, cy + radius)
         val side = minOf(bitmap.width, bitmap.height)
         val srcLeft = (bitmap.width - side) / 2
         val srcTop = (bitmap.height - side) / 2
-        val src = Rect(srcLeft, srcTop, srcLeft + side, srcTop + side)
+        reusableSrcRect.set(srcLeft, srcTop, srcLeft + side, srcTop + side)
         bitmapPaint.alpha = alpha.coerceIn(0, 255)
         canvas.save()
-        canvas.clipPath(clip)
-        canvas.drawBitmap(bitmap, src, dst, bitmapPaint)
+        canvas.clipPath(reusableClipPath)
+        canvas.drawBitmap(bitmap, reusableSrcRect, reusableDstRect, bitmapPaint)
         canvas.restore()
     }
 
@@ -241,16 +246,17 @@ object PieCanvasIcons {
         alpha: Int = 255
     ) {
         val half = size * 0.5f
-        val dst = RectF(cx - half, cy - half, cx + half, cy + half)
-        val clip = Path().apply { addRoundRect(dst, cornerRadius, cornerRadius, Path.Direction.CW) }
+        reusableDstRect.set(cx - half, cy - half, cx + half, cy + half)
+        reusableClipPath.rewind()
+        reusableClipPath.addRoundRect(reusableDstRect, cornerRadius, cornerRadius, Path.Direction.CW)
         val side = minOf(bitmap.width, bitmap.height)
         val srcLeft = (bitmap.width - side) / 2
         val srcTop = (bitmap.height - side) / 2
-        val src = Rect(srcLeft, srcTop, srcLeft + side, srcTop + side)
+        reusableSrcRect.set(srcLeft, srcTop, srcLeft + side, srcTop + side)
         bitmapPaint.alpha = alpha.coerceIn(0, 255)
         canvas.save()
-        canvas.clipPath(clip)
-        canvas.drawBitmap(bitmap, src, dst, bitmapPaint)
+        canvas.clipPath(reusableClipPath)
+        canvas.drawBitmap(bitmap, reusableSrcRect, reusableDstRect, bitmapPaint)
         canvas.restore()
     }
 }

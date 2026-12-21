@@ -7,10 +7,13 @@ import android.content.pm.LauncherApps
 import android.content.pm.PackageManager
 import android.content.res.Resources
 import android.content.res.XmlResourceParser
+import android.graphics.Bitmap
+import android.graphics.Canvas
 import android.graphics.drawable.Drawable
 import android.net.Uri
 import android.os.Process
 import android.util.Log
+import android.util.LruCache
 import com.piene.app.BuildConfig
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -338,8 +341,36 @@ object AppAndShortcutRepository {
         return parser.getAttributeValue(ANDROID_NS, attr).orEmpty()
     }
 
+    private val appIconBitmapCache = LruCache<String, Bitmap>(48)
+
     fun loadAppIcon(context: Context, packageName: String): Drawable? {
         return runCatching { context.packageManager.getApplicationIcon(packageName) }.getOrNull()
+    }
+
+    /**
+     * Returns a size-bounded, pre-rasterized 96x96 app icon bitmap from LruCache
+     * so onDraw() at 60-120Hz never invokes PackageManager IPC or drawable decoding per frame.
+     */
+    fun loadAppIconBitmap(context: Context, packageName: String): Bitmap? {
+        appIconBitmapCache.get(packageName)?.let { if (!it.isRecycled) return it }
+        val drawable = runCatching { context.packageManager.getApplicationIcon(packageName) }.getOrNull()
+            ?: return null
+        val sizePx = 96
+        val bmp = runCatching {
+            val out = Bitmap.createBitmap(sizePx, sizePx, Bitmap.Config.ARGB_8888)
+            val c = Canvas(out)
+            drawable.setBounds(0, 0, sizePx, sizePx)
+            drawable.draw(c)
+            out
+        }.getOrNull() ?: return null
+        appIconBitmapCache.put(packageName, bmp)
+        return bmp
+    }
+
+    fun trimMemory() {
+        cachedApps = null
+        cachedShortcuts = null
+        appIconBitmapCache.evictAll()
     }
 
     fun loadAppLabel(context: Context, packageName: String): String {

@@ -52,6 +52,12 @@ import com.piene.app.model.PieThemeId
 import com.piene.app.model.ThemeCustomization
 import com.piene.app.model.SliceKind
 import com.piene.app.model.SliderKind
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -173,10 +179,53 @@ class PieOverlayView(
     }
     private val dotPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
     private val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { textAlign = Paint.Align.CENTER }
+    private val ellipsizeTextPaint = TextPaint(Paint.ANTI_ALIAS_FLAG)
     private val pillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
 
     private val timeFormat = SimpleDateFormat("HH:mm", Locale.getDefault())
     private val dateFormat = SimpleDateFormat("d EEE", Locale.getDefault())
+    private val dayFormat = SimpleDateFormat("EEE", Locale.getDefault())
+    private val monthDayFormat = SimpleDateFormat("MMM d", Locale.getDefault())
+
+    private var cachedCenterPrimary: String = ""
+    private var cachedCenterSecondary: String = ""
+    private var cachedSystemHapticEnabled: Boolean = true
+    private var straightSeekTickPending: Boolean = false
+    private val straightSeekTickRunnable = Runnable {
+        straightSeekTickPending = false
+        if (isAttachedToWindow && !isClosing && focusedModule == ModuleType.NOW_PLAYING) {
+            invalidate()
+        }
+    }
+
+    private var viewScope: CoroutineScope? = null
+
+    private val cachedVibrator: Vibrator? by lazy {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            (context.getSystemService(Context.VIBRATOR_MANAGER_SERVICE) as? VibratorManager)?.defaultVibrator
+        } else {
+            @Suppress("DEPRECATION")
+            context.getSystemService(Context.VIBRATOR_SERVICE) as? Vibrator
+        }
+    }
+    private val cachedAudioManager: AudioManager? by lazy {
+        context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+    }
+    private val cachedSupportsClickPrimitive: Boolean by lazy {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            val v = cachedVibrator
+            v != null && v.hasVibrator() && runCatching {
+                v.areAllPrimitivesSupported(VibrationEffect.Composition.PRIMITIVE_CLICK)
+            }.getOrDefault(false)
+        } else false
+    }
+    private val cachedTouchVibrationAttrs: VibrationAttributes? by lazy {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            VibrationAttributes.Builder()
+                .setUsage(VibrationAttributes.USAGE_TOUCH)
+                .build()
+        } else null
+    }
 
     private enum class SliderSlot { TOP, MIDDLE, BOTTOM }
 
@@ -196,9 +245,24 @@ class PieOverlayView(
     override fun onDetachedFromWindow() {
         appliedLeftExclusionRect.setEmpty()
         appliedRightExclusionRect.setEmpty()
+        cancelHoldSwitch()
+        removeCallbacks(straightSeekTickRunnable)
+        straightSeekTickPending = false
+        viewScope?.cancel()
+        viewScope = null
+        openAnimator?.removeAllListeners()
         openAnimator?.cancel()
+        ringAnimator?.removeAllListeners()
         ringAnimator?.cancel()
+        level2Animator?.removeAllListeners()
         level2Animator?.cancel()
+        prefetchedCalendarNodes = null
+        prefetchedNowPlaying = null
+        prefetchedModesNodes = null
+        prefetchedActiveMode = null
+        focusedNowPlaying = null
+        focusedModuleNodes = emptyList()
+        focusedLevel2Nodes = emptyList()
         super.onDetachedFromWindow()
     }
 
@@ -293,20 +357,55 @@ class PieOverlayView(
         draggedUnauthorizedBrightness = false
         lastSliderHapticBucket = -1
 
-        // Refresh Calendar events, Now Playing & active Mode every time the pie menu opens
-        prefetchedCalendarNodes = if (config.slices.any { it.kind == SliceKind.MODULE && it.module == ModuleType.CALENDAR }) {
-            ModuleDataProvider.getCalendarNodes(context)
-        } else null
-        prefetchedNowPlaying = if (config.slices.any { it.kind == SliceKind.MODULE && it.module == ModuleType.NOW_PLAYING }) {
-            ModuleDataProvider.getNowPlayingSnapshot(context)
-        } else null
-        if (config.slices.any { it.kind == SliceKind.MODULE && it.module == ModuleType.MODES }) {
-            val modes = ModuleDataProvider.getModesNodes(context, config.hiddenModeIds)
-            prefetchedModesNodes = modes
-            prefetchedActiveMode = modes.firstOrNull { it.isActive }
-        } else {
-            prefetchedModesNodes = null
-            prefetchedActiveMode = null
+        // Cache center-hub text and system haptic setting once per pie open (zero IPC/allocations in onDraw)
+        refreshCenterHubCache()
+        cachedSystemHapticEnabled = isSystemHapticEnabled()
+
+        // Prefetch Calendar, Now Playing & Modes asynchronously on Dispatchers.IO so frame 1 never stalls
+        prefetchedCalendarNodes = null
+        prefetchedNowPlaying = null
+        prefetchedModesNodes = null
+        prefetchedActiveMode = null
+        viewScope?.cancel()
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+        viewScope = scope
+        val appCtx = context.applicationContext
+        val hasCal = config.slices.any { it.kind == SliceKind.MODULE && it.module == ModuleType.CALENDAR }
+        val hasNp = config.slices.any { it.kind == SliceKind.MODULE && it.module == ModuleType.NOW_PLAYING }
+        val hasModes = config.slices.any { it.kind == SliceKind.MODULE && it.module == ModuleType.MODES }
+        val hiddenModes = config.hiddenModeIds
+
+        if (hasCal || hasNp || hasModes) {
+            scope.launch(Dispatchers.IO) {
+                val cal = if (hasCal) ModuleDataProvider.getCalendarNodes(appCtx) else null
+                val np = if (hasNp) ModuleDataProvider.getNowPlayingSnapshot(appCtx) else null
+                val modes = if (hasModes) ModuleDataProvider.getModesNodes(appCtx, hiddenModes) else null
+                withContext(Dispatchers.Main.immediate) {
+                    if (!isAttachedToWindow || isClosing) return@withContext
+                    if (cal != null) {
+                        prefetchedCalendarNodes = cal
+                        if (focusedModule == ModuleType.CALENDAR && focusedModuleNodes.isEmpty()) {
+                            focusedModuleNodes = cal
+                        }
+                    }
+                    if (np != null) {
+                        prefetchedNowPlaying = np
+                        if (focusedModule == ModuleType.NOW_PLAYING && focusedNowPlaying == null) {
+                            focusedNowPlaying = np
+                            focusedModuleNodes = np.controls
+                            nowPlayingSeekFraction = np.progressFraction
+                        }
+                    }
+                    if (modes != null) {
+                        prefetchedModesNodes = modes
+                        prefetchedActiveMode = modes.firstOrNull { it.isActive }
+                        if (focusedModule == ModuleType.MODES && focusedModuleNodes.isEmpty()) {
+                            focusedModuleNodes = modes
+                        }
+                    }
+                    invalidate()
+                }
+            }
         }
 
         refreshActiveTileStates()
@@ -341,24 +440,77 @@ class PieOverlayView(
         }
     }
 
+    private fun refreshCenterHubCache() {
+        val now = Date()
+        when (config.look.centerMode) {
+            PieCenterMode.CLOCK -> {
+                cachedCenterPrimary = timeFormat.format(now)
+                cachedCenterSecondary = dateFormat.format(now)
+            }
+            PieCenterMode.DATE_BATTERY -> {
+                cachedCenterPrimary = "${readBatteryPercent()}%"
+                cachedCenterSecondary = dateFormat.format(now)
+            }
+            PieCenterMode.DATE -> {
+                cachedCenterPrimary = dayFormat.format(now)
+                cachedCenterSecondary = monthDayFormat.format(now)
+            }
+            PieCenterMode.EMPTY -> {
+                cachedCenterPrimary = ""
+                cachedCenterSecondary = ""
+            }
+        }
+    }
+
     private fun refreshActiveTileStates() {
         val active = HashSet<String>()
         config.slices.forEach { slice ->
             if (ActionExecutor.isSliceActive(context, slice)) active.add(slice.id)
         }
-        config.rings.forEach { ring ->
-            ring.items.forEach { item ->
-                if (ActionExecutor.isSliceActive(context, item)) active.add(item.id)
-            }
+        resolveActiveOuterRing()?.items?.forEach { item ->
+            if (ActionExecutor.isSliceActive(context, item)) active.add(item.id)
         }
         activeSliceIds = active
     }
 
+    private fun refreshSubRingActiveStates(ring: CustomRing) {
+        val next = HashSet(activeSliceIds)
+        ring.items.forEach { item ->
+            if (ActionExecutor.isSliceActive(context, item)) next.add(item.id) else next.remove(item.id)
+        }
+        activeSliceIds = next
+    }
+
     fun handlePointerMove(rawX: Float, rawY: Float) {
         if (isClosing) return
-        getLocationOnScreen(winLoc)
+        val prevSlice = hoveredSliceIndex
+        val prevRing = focusedRing
+        val prevRingIdx = hoveredRingIndex
+        val prevOuterIdx = hoveredOuterRingIndex
+        val prevMod = focusedModule
+        val prevModIdx = hoveredModuleIndex
+        val prevL2Idx = hoveredLevel2Index
+        val prevSlider = activeSlider
+        val prevSeeking = isSeekingNowPlaying
+        val prevSeekFrac = nowPlayingSeekFraction
+
         evaluateHitTest(rawX - winLoc[0], rawY - winLoc[1])
-        invalidate()
+
+        val changed = hoveredSliceIndex != prevSlice ||
+            focusedRing !== prevRing ||
+            hoveredRingIndex != prevRingIdx ||
+            hoveredOuterRingIndex != prevOuterIdx ||
+            focusedModule != prevMod ||
+            hoveredModuleIndex != prevModIdx ||
+            hoveredLevel2Index != prevL2Idx ||
+            activeSlider != prevSlider ||
+            activeSlider != null ||
+            isSeekingNowPlaying != prevSeeking ||
+            (isSeekingNowPlaying && abs(nowPlayingSeekFraction - prevSeekFrac) > 0.002f)
+
+        if (changed) {
+            invalidate()
+        }
     }
 
     fun handlePointerUp(rawX: Float, rawY: Float) {
@@ -541,6 +693,7 @@ class PieOverlayView(
         focusedSliceCenterRel = sliceCenterRel
         hoveredRingIndex = -1
         activeSlider = null
+        refreshSubRingActiveStates(ring)
 
         ringAnimator?.cancel()
         if (!ValueAnimator.areAnimatorsEnabled()) {
@@ -616,7 +769,7 @@ class PieOverlayView(
 
         when (module) {
             ModuleType.NOW_PLAYING -> {
-                val snap = ModuleDataProvider.getNowPlayingSnapshot(context)
+                val snap = prefetchedNowPlaying ?: ModuleDataProvider.getNowPlayingSnapshot(context)
                 focusedNowPlaying = snap
                 prefetchedNowPlaying = snap
                 focusedModuleNodes = snap.controls
@@ -2151,9 +2304,14 @@ class PieOverlayView(
             )
         }
 
-        // Keep wave animation and live seek timestamp ticking smoothly while playing
+        // Keep wave animation ticking at 60-120Hz ONLY for WAVY style; use a 500ms timer for STRAIGHT timestamps
         if (isPlaying && rp > 0.02f && isAttachedToWindow) {
-            postInvalidateOnAnimation()
+            if (config.nowPlaying.seekStyle == NowPlayingSeekStyle.WAVY) {
+                postInvalidateOnAnimation()
+            } else if (!straightSeekTickPending) {
+                straightSeekTickPending = true
+                postDelayed(straightSeekTickRunnable, 500L)
+            }
         }
     }
 
@@ -2806,7 +2964,8 @@ class PieOverlayView(
             textPaint.typeface = Typeface.DEFAULT
             textPaint.textSize = secondarySize
             val maxW = r * 0.84f
-            val clipped = TextUtils.ellipsize(backParentName, TextPaint(textPaint), maxW, TextUtils.TruncateAt.END).toString()
+            ellipsizeTextPaint.set(textPaint)
+            val clipped = TextUtils.ellipsize(backParentName, ellipsizeTextPaint, maxW, TextUtils.TruncateAt.END).toString()
             canvas.drawText(clipped, tx, anchorY + 17f * density, textPaint)
             return
         }
@@ -2814,26 +2973,9 @@ class PieOverlayView(
         val mode = config.look.centerMode
         if (mode == PieCenterMode.EMPTY) return
 
-        val primaryText: String
-        val secondaryText: String
-        when (mode) {
-            PieCenterMode.CLOCK -> {
-                val now = Date()
-                primaryText = timeFormat.format(now)
-                secondaryText = dateFormat.format(now)
-            }
-            PieCenterMode.DATE_BATTERY -> {
-                val pct = readBatteryPercent()
-                primaryText = "$pct%"
-                secondaryText = dateFormat.format(Date())
-            }
-            PieCenterMode.DATE -> {
-                val now = Date()
-                primaryText = SimpleDateFormat("EEE", Locale.getDefault()).format(now)
-                secondaryText = SimpleDateFormat("MMM d", Locale.getDefault()).format(now)
-            }
-            PieCenterMode.EMPTY -> return
-        }
+        val primaryText = cachedCenterPrimary
+        val secondaryText = cachedCenterSecondary
+        if (primaryText.isEmpty() && secondaryText.isEmpty()) return
 
         val primarySize = (r * 0.285f).coerceIn(16f * density, 21f * density)
         val secondarySize = (r * 0.175f).coerceIn(10.5f * density, 13f * density)
@@ -3078,6 +3220,9 @@ class PieOverlayView(
     }
 
     private fun readBatteryPercent(): Int {
+        val bm = context.getSystemService(Context.BATTERY_SERVICE) as? BatteryManager
+        val cap = bm?.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY) ?: Int.MIN_VALUE
+        if (cap in 0..100) return cap
         val intent = context.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
         val level = intent?.getIntExtra(BatteryManager.EXTRA_LEVEL, -1) ?: -1
         val scale = intent?.getIntExtra(BatteryManager.EXTRA_SCALE, 100) ?: 100
@@ -3091,14 +3236,9 @@ class PieOverlayView(
         if (now - lastHapticMs < 35L) return
         lastHapticMs = now
 
-        if (config.settings.hapticFeedback && isSystemHapticEnabled()) {
+        if (config.settings.hapticFeedback && cachedSystemHapticEnabled) {
             val strength = config.settings.hapticStrength
-            val vibrator = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                (context.getSystemService(Context.VIBRATOR_MANAGER_SERVICE) as? VibratorManager)?.defaultVibrator
-            } else {
-                @Suppress("DEPRECATION")
-                context.getSystemService(Context.VIBRATOR_SERVICE) as? Vibrator
-            }
+            val vibrator = cachedVibrator
 
             var vibrated = false
             if (vibrator != null && vibrator.hasVibrator()) {
@@ -3108,10 +3248,9 @@ class PieOverlayView(
                         HapticStrength.MEDIUM -> if (stronger) 0.95f else 0.82f
                         HapticStrength.STRONG -> 1.0f
                     }
-                    val primitive = VibrationEffect.Composition.PRIMITIVE_CLICK
-                    if (vibrator.areAllPrimitivesSupported(primitive)) {
+                    if (cachedSupportsClickPrimitive) {
                         VibrationEffect.startComposition()
-                            .addPrimitive(primitive, scale)
+                            .addPrimitive(VibrationEffect.Composition.PRIMITIVE_CLICK, scale)
                             .compose()
                     } else {
                         val dur = when (strength) {
@@ -3131,11 +3270,8 @@ class PieOverlayView(
                 }
 
                 runCatching {
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                        // USAGE_TOUCH ensures Android 13–16 allows overlay haptics AND obeys system touch intensity!
-                        val attrs = VibrationAttributes.Builder()
-                            .setUsage(VibrationAttributes.USAGE_TOUCH)
-                            .build()
+                    val attrs = cachedTouchVibrationAttrs
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && attrs != null) {
                         vibrator.vibrate(effect, attrs)
                     } else {
                         vibrator.vibrate(effect)
@@ -3153,7 +3289,7 @@ class PieOverlayView(
 
         val soundMode = config.look.soundMode
         if (soundMode != PieSoundMode.OFF) {
-            val am = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+            val am = cachedAudioManager
             when (soundMode) {
                 PieSoundMode.CLICK, PieSoundMode.KEYS -> playSoundEffect(SoundEffectConstants.CLICK)
                 PieSoundMode.TILE -> am?.playSoundEffect(AudioManager.FX_KEYPRESS_STANDARD, 0.45f)

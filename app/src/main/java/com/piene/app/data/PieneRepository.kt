@@ -16,7 +16,9 @@ import com.piene.app.model.PieSliceItem
 import com.piene.app.model.SliceKind
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -31,7 +33,14 @@ class PieneRepository(private val context: Context) {
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
-    private val json = Json {
+    private val storageJson = Json {
+        ignoreUnknownKeys = true
+        coerceInputValues = true
+        encodeDefaults = true
+        prettyPrint = false
+    }
+
+    private val prettyJson = Json {
         ignoreUnknownKeys = true
         coerceInputValues = true
         encodeDefaults = true
@@ -43,13 +52,18 @@ class PieneRepository(private val context: Context) {
     private val _config = MutableStateFlow(PieneConfig())
     val config: StateFlow<PieneConfig> = _config.asStateFlow()
 
+    @Volatile
+    private var lastPersistedRaw: String? = null
+    private var pendingPersistJob: Job? = null
+
     init {
         scope.launch {
             context.pieneDataStore.data.collect { prefs ->
                 val raw = prefs[configKey]
                 if (!raw.isNullOrBlank()) {
+                    if (raw == lastPersistedRaw) return@collect
                     runCatching {
-                        json.decodeFromString<PieneConfig>(raw)
+                        storageJson.decodeFromString<PieneConfig>(raw)
                     }.onSuccess { parsed ->
                         val migrated = migrateIfNeeded(parsed)
                         _config.value = migrated
@@ -70,7 +84,7 @@ class PieneRepository(private val context: Context) {
         val prefs = context.pieneDataStore.data.first()
         val raw = prefs[configKey]
         if (!raw.isNullOrBlank()) {
-            runCatching { json.decodeFromString<PieneConfig>(raw) }
+            runCatching { storageJson.decodeFromString<PieneConfig>(raw) }
                 .onSuccess { parsed ->
                     val migrated = migrateIfNeeded(parsed)
                     _config.value = migrated
@@ -197,9 +211,12 @@ class PieneRepository(private val context: Context) {
 
     fun update(transform: (PieneConfig) -> PieneConfig) {
         val next = transform(_config.value)
+        if (next == _config.value) return
         _config.value = next
-        scope.launch {
-            persist(next)
+        pendingPersistJob?.cancel()
+        pendingPersistJob = scope.launch {
+            delay(150L)
+            persist(_config.value)
         }
     }
 
@@ -282,12 +299,13 @@ class PieneRepository(private val context: Context) {
         }
     }
 
-    fun exportJson(): String = json.encodeToString(_config.value)
+    fun exportJson(): String = prettyJson.encodeToString(_config.value)
 
     fun importJson(raw: String): Result<PieneConfig> = runCatching {
-        val decoded = json.decodeFromString<PieneConfig>(raw)
+        val decoded = storageJson.decodeFromString<PieneConfig>(raw)
         val sanitized = sanitizeImportedConfig(migrateIfNeeded(decoded))
         _config.value = sanitized
+        pendingPersistJob?.cancel()
         scope.launch { persist(sanitized) }
         sanitized
     }
@@ -363,7 +381,8 @@ class PieneRepository(private val context: Context) {
     }
 
     private suspend fun persist(config: PieneConfig) {
-        val encoded = json.encodeToString(config)
+        val encoded = storageJson.encodeToString(config)
+        lastPersistedRaw = encoded
         context.pieneDataStore.edit { prefs ->
             prefs[configKey] = encoded
         }

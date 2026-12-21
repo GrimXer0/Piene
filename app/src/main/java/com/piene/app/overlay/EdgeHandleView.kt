@@ -102,6 +102,10 @@ class EdgeHandleView(
     }
 
     override fun onDetachedFromWindow() {
+        fadeAnimator?.cancel()
+        fadeAnimator = null
+        holdRunnable?.let { mainHandler.removeCallbacks(it) }
+        holdRunnable = null
         appliedExclusionRect.setEmpty()
         appliedScreenExclusionRect.setEmpty()
         super.onDetachedFromWindow()
@@ -309,9 +313,8 @@ class EdgeHandleView(
     }
 
     private fun pillCenterRawY(): Float {
-        val loc = IntArray(2)
-        getLocationOnScreen(loc)
-        return loc[1] + height / 2f
+        getLocationOnScreen(screenLoc)
+        return screenLoc[1] + height / 2f
     }
 
     override fun onTouchEvent(event: MotionEvent): Boolean {

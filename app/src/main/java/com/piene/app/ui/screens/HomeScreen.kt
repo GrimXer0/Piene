@@ -39,6 +39,9 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
 import com.piene.app.engine.ReleaseInfo
 import com.piene.app.model.PieneConfig
 import com.piene.app.ui.components.MainTab
@@ -244,42 +247,45 @@ private fun PracticeShowcaseCard(
     onOpenPractice: () -> Unit
 ) {
     val sliceCount = config.slices.size
+    val lifecycleOwner = LocalLifecycleOwner.current
     var highlightedIdx by remember { mutableIntStateOf(0) }
     var expandedSubOverride by remember { mutableStateOf<Int?>(null) }
     var interactionNonce by remember { mutableIntStateOf(0) }
 
-    LaunchedEffect(config.slices, config.rings, interactionNonce) {
+    LaunchedEffect(lifecycleOwner, config.slices, config.rings, interactionNonce) {
         if (sliceCount <= 0) {
             highlightedIdx = -1
             expandedSubOverride = null
             return@LaunchedEffect
         }
         highlightedIdx = highlightedIdx.coerceIn(0, sliceCount - 1)
-        if (interactionNonce > 0) {
-            // Give the user space to explore after tapping a slice
-            expandedSubOverride = null
-            delay(3600L)
-        }
-        while (true) {
-            val current = config.slices.getOrNull(highlightedIdx)
-            val expandedItemCount = when (current?.kind) {
-                com.piene.app.model.SliceKind.RING ->
-                    config.rings.firstOrNull { it.id == current.ringId }?.items?.size ?: 0
-                com.piene.app.model.SliceKind.MODULE -> 3
-                else -> 0
+        lifecycleOwner.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+            if (interactionNonce > 0) {
+                // Give the user space to explore after tapping a slice
+                expandedSubOverride = null
+                delay(3600L)
             }
-            if (expandedItemCount > 0) {
-                val steps = expandedItemCount.coerceAtMost(3)
-                for (sub in 0 until steps) {
-                    expandedSubOverride = sub
-                    delay(1050L)
+            while (true) {
+                val current = config.slices.getOrNull(highlightedIdx)
+                val expandedItemCount = when (current?.kind) {
+                    com.piene.app.model.SliceKind.RING ->
+                        config.rings.firstOrNull { it.id == current.ringId }?.items?.size ?: 0
+                    com.piene.app.model.SliceKind.MODULE -> 3
+                    else -> 0
                 }
-                expandedSubOverride = null
-            } else {
-                expandedSubOverride = null
-                delay(1650L)
+                if (expandedItemCount > 0) {
+                    val steps = expandedItemCount.coerceAtMost(3)
+                    for (sub in 0 until steps) {
+                        expandedSubOverride = sub
+                        delay(1050L)
+                    }
+                    expandedSubOverride = null
+                } else {
+                    expandedSubOverride = null
+                    delay(1650L)
+                }
+                highlightedIdx = (highlightedIdx + 1) % sliceCount
             }
-            highlightedIdx = (highlightedIdx + 1) % sliceCount
         }
     }
 

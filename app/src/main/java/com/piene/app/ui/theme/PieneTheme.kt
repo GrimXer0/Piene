@@ -21,10 +21,12 @@ import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.node.DelegatableNode
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -403,13 +405,16 @@ fun PieneTheme(
     }
 
     val context = LocalContext.current
-    val palette = PieneSeedPalettes[seedIndex.coerceIn(0, PieneSeedPalettes.lastIndex)]
-    val colorScheme = when {
-        dynamicTheme && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S -> {
-            resolveM3ExpressiveDynamicScheme(context, darkTheme)
+    val uiMode = LocalConfiguration.current.uiMode
+    val colorScheme = remember(dynamicTheme, darkTheme, seedIndex, uiMode) {
+        val palette = PieneSeedPalettes[seedIndex.coerceIn(0, PieneSeedPalettes.lastIndex)]
+        when {
+            dynamicTheme && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S -> {
+                resolveM3ExpressiveDynamicScheme(context, darkTheme)
+            }
+            darkTheme -> palette.dark
+            else -> palette.light
         }
-        darkTheme -> palette.dark
-        else -> palette.light
     }
 
     MaterialTheme(

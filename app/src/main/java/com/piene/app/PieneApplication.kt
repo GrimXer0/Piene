@@ -1,8 +1,10 @@
 package com.piene.app
 
 import android.app.Application
+import android.content.ComponentCallbacks2
 import android.content.Context
 import com.piene.app.data.PieneRepository
+import com.piene.app.engine.AppAndShortcutRepository
 import com.piene.app.engine.SheveryBridge
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -27,6 +29,13 @@ class PieneApplication : Application() {
         super.onCreate()
         repository = PieneRepository(this)
         SheveryBridge.init(this)
+    }
+
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        if (level >= ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN) {
+            AppAndShortcutRepository.trimMemory()
+        }
     }
 
     companion object {

@@ -182,14 +182,20 @@ fun PienePiePreviewCard(
     val safeSliceIdx = effectiveSliceIdx.takeIf { it in config.slices.indices } ?: -1
     val activeSlice = config.slices.getOrNull(safeSliceIdx)
 
-    val activeSliceIds = remember(config.slices, config.rings) {
-        buildSet {
-            config.slices.forEach { s ->
-                if (ActionExecutor.isSliceActive(context, s)) add(s.id)
-            }
-            config.rings.forEach { ring ->
-                ring.items.forEach { item ->
-                    if (ActionExecutor.isSliceActive(context, item)) add(item.id)
+    val activeSliceIds by produceState<Set<String>>(
+        initialValue = emptySet(),
+        key1 = config.slices,
+        key2 = config.rings
+    ) {
+        value = withContext(Dispatchers.IO) {
+            buildSet {
+                config.slices.forEach { s ->
+                    if (ActionExecutor.isSliceActive(context, s)) add(s.id)
+                }
+                config.rings.forEach { ring ->
+                    ring.items.forEach { item ->
+                        if (ActionExecutor.isSliceActive(context, item)) add(item.id)
+                    }
                 }
             }
         }

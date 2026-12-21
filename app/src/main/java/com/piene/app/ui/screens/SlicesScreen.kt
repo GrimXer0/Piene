@@ -33,13 +33,17 @@ import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -112,16 +116,18 @@ fun SlicesScreen(
     var showNowPlayingConfigSheet by remember { mutableStateOf(false) }
     var showModesConfigSheet by remember { mutableStateOf(false) }
 
-    // Handle external sheet triggers from Home screen cards
-    if (initialSheet != null) {
-        when (initialSheet) {
-            SliceSheetRequest.SLIDERS -> onOpenSlidersScreen()
-            SliceSheetRequest.RINGS -> {
-                addSheetInitialTab = AddSliceTab.RINGS
-                showAddSheet = true
+    // Handle external sheet triggers from Home screen cards inside LaunchedEffect (no composition side-effects)
+    LaunchedEffect(initialSheet) {
+        if (initialSheet != null) {
+            when (initialSheet) {
+                SliceSheetRequest.SLIDERS -> onOpenSlidersScreen()
+                SliceSheetRequest.RINGS -> {
+                    addSheetInitialTab = AddSliceTab.RINGS
+                    showAddSheet = true
+                }
             }
+            onConsumeInitialSheet()
         }
-        onConsumeInitialSheet()
     }
 
     val safeSelected = selectedIdx.coerceIn(0, (config.slices.size - 1).coerceAtLeast(0))
@@ -681,8 +687,14 @@ fun SlicesScreen(
 
     if (showModesConfigSheet) {
         val ctx = LocalContext.current
-        val availableModes = remember(showModesConfigSheet, sheveryReady) {
-            ModuleDataProvider.getAllAvailableModes(ctx)
+        val availableModes by produceState<List<ModuleDataProvider.ModeInfo>>(
+            initialValue = emptyList(),
+            key1 = showModesConfigSheet,
+            key2 = sheveryReady
+        ) {
+            value = withContext(Dispatchers.IO) {
+                ModuleDataProvider.getAllAvailableModes(ctx)
+            }
         }
         ModalBottomSheet(
             onDismissRequest = { showModesConfigSheet = false },
