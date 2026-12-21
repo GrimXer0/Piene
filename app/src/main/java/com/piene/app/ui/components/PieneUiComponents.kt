@@ -209,6 +209,15 @@ fun ringIconForKey(iconKey: String?): ImageVector = when (iconKey) {
     "calendar" -> PieneIcons.Calendar
     "search" -> PieneIcons.Search
     "home" -> PieneIcons.Home
+    "light", "flashlight" -> PieneIcons.Flashlight
+    "moon", "bedtime" -> PieneIcons.Bedtime
+    "dnd" -> PieneIcons.Dnd
+    "car" -> PieneIcons.DirectionsCar
+    "wifi" -> PieneIcons.Wifi
+    "bluetooth" -> PieneIcons.Nfc
+    "volume" -> PieneIcons.VolumeUp
+    "alarm" -> PieneIcons.Alarm
+    "heart" -> PieneIcons.Heart
     else -> PieneIcons.Apps
 }
 
@@ -218,6 +227,7 @@ fun sliceIcon(slice: PieSliceItem, ringIconKey: String? = null): ImageVector = w
     SliceKind.RING -> ringIconForKey(ringIconKey)
     SliceKind.APP -> PieneIcons.Apps
     SliceKind.SHORTCUT -> PieneIcons.Shortcut
+    SliceKind.SMART_TRIGGER -> ringIconForKey(slice.smartIconKey ?: "bolt")
 }
 
 fun Drawable.toComposeBitmap(sizePx: Int = 96): ImageBitmap {

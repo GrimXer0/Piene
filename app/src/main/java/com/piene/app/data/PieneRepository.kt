@@ -326,7 +326,9 @@ class PieneRepository(private val context: Context) {
         val safeHold = slice.hold?.copy(
             label = slice.hold.action?.title ?: slice.hold.label.take(40),
             subtitle = slice.hold.subtitle.take(60),
-            shortcutIntentUri = null
+            shortcutIntentUri = null,
+            smartTriggerId = slice.hold.smartTriggerId?.take(48),
+            smartIconKey = slice.hold.smartIconKey?.take(24)
         )
         val normalizedLabel = when {
             slice.kind == SliceKind.ACTION && slice.action != null -> slice.action.title
@@ -337,6 +339,8 @@ class PieneRepository(private val context: Context) {
             label = normalizedLabel,
             subtitle = slice.subtitle.take(60),
             shortcutIntentUri = null,
+            smartTriggerId = slice.smartTriggerId?.take(48),
+            smartIconKey = slice.smartIconKey?.take(24),
             hold = safeHold
         )
     }

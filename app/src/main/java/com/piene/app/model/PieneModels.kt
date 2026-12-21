@@ -9,7 +9,8 @@ enum class SliceKind {
     MODULE,
     RING,
     APP,
-    SHORTCUT
+    SHORTCUT,
+    SMART_TRIGGER
 }
 
 @Serializable
@@ -151,7 +152,9 @@ data class HoldSliceAction(
     val action: BuiltInAction? = null,
     val appPackage: String? = null,
     val shortcutId: String? = null,
-    val shortcutIntentUri: String? = null
+    val shortcutIntentUri: String? = null,
+    val smartTriggerId: String? = null,
+    val smartIconKey: String? = null
 ) {
     fun toExecutableSlice(): PieSliceItem = PieSliceItem(
         id = "hold_$label",
@@ -161,7 +164,9 @@ data class HoldSliceAction(
         action = action,
         appPackage = appPackage,
         shortcutId = shortcutId,
-        shortcutIntentUri = shortcutIntentUri
+        shortcutIntentUri = shortcutIntentUri,
+        smartTriggerId = smartTriggerId,
+        smartIconKey = smartIconKey
     )
 }
 
@@ -177,6 +182,9 @@ data class PieSliceItem(
     val appPackage: String? = null,
     val shortcutId: String? = null,
     val shortcutIntentUri: String? = null,
+    val smartTriggerId: String? = null,
+    val smartIconKey: String? = null,
+    val hidden: Boolean = false,
     val hold: HoldSliceAction? = null
 )
 
@@ -597,4 +605,6 @@ data class PieneConfig(
     }
 
     fun ringCountInPie(): Int = slices.count { it.kind == SliceKind.RING }
+
+    fun visibleSlices(): List<PieSliceItem> = slices.filterNot { it.hidden }
 }

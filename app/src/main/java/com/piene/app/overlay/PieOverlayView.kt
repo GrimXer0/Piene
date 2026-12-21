@@ -36,6 +36,7 @@ import com.piene.app.MainActivity
 import com.piene.app.engine.ActionExecutor
 import com.piene.app.engine.ModuleDataProvider
 import com.piene.app.engine.SheveryBridge
+import com.piene.app.extension.PieneSmartBridge
 import com.piene.app.model.CustomRing
 import com.piene.app.model.HapticStrength
 import com.piene.app.model.ModuleType
@@ -81,6 +82,7 @@ class PieOverlayView(
 ) : View(context) {
 
     private val density = resources.displayMetrics.density
+    private var visibleSlicesCache: List<PieSliceItem> = config.visibleSlices()
     private val winLoc = IntArray(2)
     private val leftExclusionRect = Rect()
     private val rightExclusionRect = Rect()
@@ -231,6 +233,7 @@ class PieOverlayView(
 
     fun updateConfig(newConfig: PieneConfig) {
         this.config = newConfig
+        this.visibleSlicesCache = newConfig.visibleSlices()
         recomputeAnchor()
         invalidate()
     }
@@ -370,9 +373,10 @@ class PieOverlayView(
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
         viewScope = scope
         val appCtx = context.applicationContext
-        val hasCal = config.slices.any { it.kind == SliceKind.MODULE && it.module == ModuleType.CALENDAR }
-        val hasNp = config.slices.any { it.kind == SliceKind.MODULE && it.module == ModuleType.NOW_PLAYING }
-        val hasModes = config.slices.any { it.kind == SliceKind.MODULE && it.module == ModuleType.MODES }
+        val visSlices = visibleSlicesCache
+        val hasCal = visSlices.any { it.kind == SliceKind.MODULE && it.module == ModuleType.CALENDAR }
+        val hasNp = visSlices.any { it.kind == SliceKind.MODULE && it.module == ModuleType.NOW_PLAYING }
+        val hasModes = visSlices.any { it.kind == SliceKind.MODULE && it.module == ModuleType.MODES }
         val hiddenModes = config.hiddenModeIds
 
         if (hasCal || hasNp || hasModes) {
@@ -464,7 +468,7 @@ class PieOverlayView(
 
     private fun refreshActiveTileStates() {
         val active = HashSet<String>()
-        config.slices.forEach { slice ->
+        visibleSlicesCache.forEach { slice ->
             if (ActionExecutor.isSliceActive(context, slice)) active.add(slice.id)
         }
         resolveActiveOuterRing()?.items?.forEach { item ->
@@ -537,6 +541,16 @@ class PieOverlayView(
             return
         }
 
+        val releasedSlider = activeSlider
+        if (releasedSlider != null) {
+            val (kind, value) = when (releasedSlider) {
+                SliderSlot.TOP -> config.topSlider to topSliderValue
+                SliderSlot.MIDDLE -> config.middleSlider to middleSliderValue
+                SliderSlot.BOTTOM -> config.bottomSlider to bottomSliderValue
+            }
+            PieneSmartBridge.emitSliderChanged(context, kind, value)
+        }
+
         val activeOuterRing = resolveActiveOuterRing()
         val selectedItem: PieSliceItem? = when {
             activeSlider != null -> null
@@ -547,8 +561,8 @@ class PieOverlayView(
             activeOuterRing != null && hoveredOuterRingIndex in activeOuterRing.items.indices -> {
                 activeOuterRing.items[hoveredOuterRingIndex]
             }
-            hoveredSliceIndex in config.slices.indices -> {
-                val slice = config.slices[hoveredSliceIndex]
+            hoveredSliceIndex in visibleSlicesCache.indices -> {
+                val slice = visibleSlicesCache[hoveredSliceIndex]
                 when {
                     slice.kind == SliceKind.RING -> null
                     slice.kind == SliceKind.MODULE -> null
@@ -631,7 +645,7 @@ class PieOverlayView(
 
     private fun scheduleHoldSwitch(sliceIndex: Int) {
         cancelHoldSwitch()
-        val slice = config.slices.getOrNull(sliceIndex) ?: return
+        val slice = visibleSlicesCache.getOrNull(sliceIndex) ?: return
         if (config.settings.inPlaceSubRings && (slice.kind == SliceKind.RING || (slice.kind == SliceKind.MODULE && slice.module != null))) {
             val r = Runnable {
                 if (hoveredSliceIndex == sliceIndex && focusedRing == null && focusedModule == null && activeSlider == null) {
@@ -959,7 +973,7 @@ class PieOverlayView(
         PieMenuGeometry.computeTotalSpanDeg()
 
     private fun computeSliceCenterRel(sliceIndex: Int): Float {
-        val count = config.slices.size.coerceAtLeast(1)
+        val count = visibleSlicesCache.size.coerceAtLeast(1)
         val totalSpan = computeTotalSpanDeg()
         val isSolid = config.look.activeTheme == PieThemeId.SOLID
         val gapDeg = PieMenuGeometry.computeSliceGapDeg(isSolid, config.look.currentCustomization().sliceGapDp)
@@ -1146,8 +1160,8 @@ class PieOverlayView(
         }
 
         // 3. Swipe THROUGH a RING or MODULE slice (crossing outward past outerR) -> open focused radial ring!
-        if (hoveredSliceIndex in config.slices.indices && dist >= outerR - 2f * density) {
-            val hovered = config.slices[hoveredSliceIndex]
+        if (hoveredSliceIndex in visibleSlicesCache.indices && dist >= outerR - 2f * density) {
+            val hovered = visibleSlicesCache[hoveredSliceIndex]
             if (hovered.kind == SliceKind.RING) {
                 val targetRing = config.rings.firstOrNull { it.id == hovered.ringId }
                 if (targetRing != null && targetRing.items.isNotEmpty()) {
@@ -1222,7 +1236,7 @@ class PieOverlayView(
         // 5. Main pie slices (hovering a RING slice highlights it as "Apps ›" without auto-opening)
         val maxSliceDist = if (config.settings.flickToSelect && !hasAnySlider() && activeOuterRing == null) Float.MAX_VALUE else outerR + 6f * density
         if (dist > innerR * 0.88f && dist <= maxSliceDist) {
-            val slices = config.slices
+            val slices = visibleSlicesCache
             if (slices.isNotEmpty()) {
                 val totalSpan = computeTotalSpanDeg()
                 val startRel = -totalSpan / 2f
@@ -1343,7 +1357,7 @@ class PieOverlayView(
         val sliderP = ((p - 0.28f) / 0.72f).coerceIn(0f, 1f)
 
         // Step per-slice & sympathetic wheel spring physics before drawing so every layer bounces in sync!
-        val slices = config.slices
+        val slices = visibleSlicesCache
         val highlightedIdx = if (hasFocusedOverlay) focusedSliceIndex else hoveredSliceIndex
         val nowMs = SystemClock.uptimeMillis()
         val dt = if (lastSpringFrameMs > 0L) {
@@ -3079,8 +3093,8 @@ class PieOverlayView(
         if (activeOuterRing != null && hoveredOuterRingIndex in activeOuterRing.items.indices) {
             return activeOuterRing.items[hoveredOuterRingIndex].label
         }
-        if (hoveredSliceIndex in config.slices.indices) {
-            val slice = config.slices[hoveredSliceIndex]
+        if (hoveredSliceIndex in visibleSlicesCache.indices) {
+            val slice = visibleSlicesCache[hoveredSliceIndex]
             if (isHoldActionActive && slice.hold != null) {
                 return slice.hold.label
             }

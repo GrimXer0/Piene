@@ -24,6 +24,7 @@
     <queries>
         <package android:name="com.hamondev.shevery" />
         <package android:name="moe.shizuku.privileged.api" />
+        <package android:name="com.grimxer0.smart" />
         <intent>
             <action android:name="android.intent.action.MAIN" />
             <category android:name="android.intent.category.LAUNCHER" />
@@ -128,6 +129,27 @@
             android:enabled="true"
             android:exported="true"
             android:multiprocess="false" />
+
+        <!-- Smart Extension API v1: Signature-Verified Binder IPC Provider -->
+        <provider
+            android:name=".extension.PieneSmartExtensionProvider"
+            android:authorities="${applicationId}.smart.extension"
+            android:enabled="true"
+            android:exported="true"
+            android:multiprocess="false" />
+
+        <!-- Smart Extension API v1: Manifest Discovery Anchor -->
+        <receiver
+            android:name=".extension.PieneSmartExtensionReceiver"
+            android:enabled="true"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="com.grimxer0.smart.extension.ACTION_EXECUTE" />
+            </intent-filter>
+            <meta-data
+                android:name="smart.extension.manifest"
+                android:resource="@raw/smart_extension_manifest" />
+        </receiver>
 
     </application>
 

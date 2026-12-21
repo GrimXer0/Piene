@@ -23,6 +23,7 @@
     kotlinx.serialization.KSerializer serializer(...);
 }
 -keep class com.piene.app.model.** { *; }
+-keep class com.piene.app.extension.** { *; }
 
 # Strip debug/verbose logs from release builds
 -assumenosideeffects class android.util.Log {

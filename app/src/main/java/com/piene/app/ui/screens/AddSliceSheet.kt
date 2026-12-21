@@ -68,6 +68,7 @@ import androidx.compose.ui.unit.dp
 import com.piene.app.engine.AppAndShortcutRepository
 import com.piene.app.engine.AppShortcutGroup
 import com.piene.app.engine.InstalledAppInfo
+import com.piene.app.extension.PieneSmartBridge
 import com.piene.app.model.ActionCategory
 import com.piene.app.model.BuiltInAction
 import com.piene.app.model.CustomRing
@@ -81,6 +82,7 @@ import com.piene.app.ui.components.PieneIcons
 import com.piene.app.ui.components.actionIcon
 import com.piene.app.ui.components.moduleIcon
 import com.piene.app.ui.components.ringIcon
+import com.piene.app.ui.components.ringIconForKey
 import com.piene.app.ui.components.sliceIcon
 
 enum class AddSliceTab(val label: String, val icon: ImageVector) {
@@ -88,7 +90,8 @@ enum class AddSliceTab(val label: String, val icon: ImageVector) {
     MODULES("Modules", PieneIcons.GridView),
     RINGS("Rings", PieneIcons.Donut),
     APPS("Apps", PieneIcons.Apps),
-    SHORTCUTS("Shortcuts", PieneIcons.Shortcut)
+    SHORTCUTS("Shortcuts", PieneIcons.Shortcut),
+    SMART("Smart", PieneIcons.Sparkles)
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -106,9 +109,16 @@ fun AddSliceBottomSheet(
     onRequestShevery: () -> Unit
 ) {
     val context = LocalContext.current
+    val smartInstalled = remember(context) { PieneSmartBridge.isSmartInstalled(context) }
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    var selectedTab by remember { mutableStateOf(initialTab) }
+    var selectedTab by remember {
+        mutableStateOf(
+            if (initialTab == AddSliceTab.SMART && !smartInstalled) AddSliceTab.ACTIONS else initialTab
+        )
+    }
     var searchQuery by remember { mutableStateOf("") }
+    var smartTriggerName by remember { mutableStateOf("") }
+    var smartIconKey by remember { mutableStateOf("bolt") }
 
     var installedApps by remember { mutableStateOf<List<InstalledAppInfo>?>(null) }
     var shortcutGroups by remember { mutableStateOf<List<AppShortcutGroup>?>(null) }
@@ -127,9 +137,13 @@ fun AddSliceBottomSheet(
     val inPieActions = remember(config.slices) { config.slices.mapNotNull { it.action }.toSet() }
     val inPieRings = remember(config.slices) { config.slices.mapNotNull { it.ringId }.toSet() }
 
-    val availableTabs = remember(allowRingsAndModules) {
-        if (allowRingsAndModules) AddSliceTab.entries
-        else listOf(AddSliceTab.ACTIONS, AddSliceTab.APPS, AddSliceTab.SHORTCUTS)
+    val availableTabs = remember(allowRingsAndModules, smartInstalled) {
+        val base = if (allowRingsAndModules) {
+            listOf(AddSliceTab.ACTIONS, AddSliceTab.MODULES, AddSliceTab.RINGS, AddSliceTab.APPS, AddSliceTab.SHORTCUTS)
+        } else {
+            listOf(AddSliceTab.ACTIONS, AddSliceTab.APPS, AddSliceTab.SHORTCUTS)
+        }
+        if (smartInstalled) base + AddSliceTab.SMART else base
     }
 
     ModalBottomSheet(
@@ -641,6 +655,197 @@ fun AddSliceBottomSheet(
                                                 }
                                             }
                                         }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    AddSliceTab.SMART -> {
+                        val iconChoices = listOf(
+                            "bolt", "sparkles", "home", "light", "moon",
+                            "car", "music", "wifi", "alarm", "heart", "settings"
+                        )
+                        val presetNames = listOf("Lights", "Bedtime", "Focus", "Movie mode", "Desk", "Car")
+                        val existingTriggers = buildList {
+                            config.slices.filter { it.kind == SliceKind.SMART_TRIGGER }.forEach { add(it) }
+                            config.rings.forEach { r ->
+                                r.items.filter { it.kind == SliceKind.SMART_TRIGGER }.forEach { add(it) }
+                            }
+                        }.distinctBy { (it.smartTriggerId ?: it.label).lowercase() }
+
+                        item {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(20.dp))
+                                    .background(MaterialTheme.colorScheme.surfaceContainer)
+                                    .padding(16.dp),
+                                verticalArrangement = Arrangement.spacedBy(12.dp)
+                            ) {
+                                Text(
+                                    text = "Create Smart Trigger slice",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                                Text(
+                                    text = "Tapping this slice fires a trigger inside Smart (Add-ons → Piene → Custom Trigger Slice). Smart can also light it up on/off.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+
+                                OutlinedTextField(
+                                    value = smartTriggerName,
+                                    onValueChange = { if (it.length <= 32) smartTriggerName = it },
+                                    placeholder = { Text("Trigger name (e.g. Desk lights)") },
+                                    singleLine = true,
+                                    shape = RoundedCornerShape(14.dp),
+                                    colors = OutlinedTextFieldDefaults.colors(
+                                        focusedContainerColor = wellColor,
+                                        unfocusedContainerColor = wellColor,
+                                        focusedBorderColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.6f),
+                                        unfocusedBorderColor = Color.Transparent
+                                    ),
+                                    modifier = Modifier.fillMaxWidth()
+                                )
+
+                                // Quick preset name chips
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .horizontalScroll(rememberScrollState()),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    presetNames.forEach { preset ->
+                                        Box(
+                                            modifier = Modifier
+                                                .clip(RoundedCornerShape(999.dp))
+                                                .background(wellColor)
+                                                .clickable { smartTriggerName = preset }
+                                                .padding(horizontal = 12.dp, vertical = 7.dp)
+                                        ) {
+                                            Text(
+                                                text = preset,
+                                                style = MaterialTheme.typography.labelMedium,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
+                                    }
+                                }
+
+                                // Icon selector row
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .horizontalScroll(rememberScrollState()),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    iconChoices.forEach { key ->
+                                        val isPicked = smartIconKey == key
+                                        Box(
+                                            modifier = Modifier
+                                                .size(40.dp)
+                                                .clip(RoundedCornerShape(12.dp))
+                                                .background(
+                                                    if (isPicked) MaterialTheme.colorScheme.primary
+                                                    else wellColor
+                                                )
+                                                .clickable { smartIconKey = key },
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Icon(
+                                                imageVector = ringIconForKey(key),
+                                                contentDescription = key,
+                                                tint = if (isPicked) MaterialTheme.colorScheme.onPrimary
+                                                else MaterialTheme.colorScheme.onSurfaceVariant,
+                                                modifier = Modifier.size(20.dp)
+                                            )
+                                        }
+                                    }
+                                }
+
+                                val cleanName = smartTriggerName.trim()
+                                Button(
+                                    onClick = {
+                                        val slug = cleanName.lowercase()
+                                            .replace(Regex("[^a-z0-9]+"), "_")
+                                            .trim('_')
+                                            .ifBlank { "trigger_${System.currentTimeMillis() % 10000}" }
+                                        onPickSlice(
+                                            PieSliceItem(
+                                                kind = SliceKind.SMART_TRIGGER,
+                                                label = cleanName,
+                                                subtitle = "Smart trigger",
+                                                smartTriggerId = slug,
+                                                smartIconKey = smartIconKey
+                                            )
+                                        )
+                                        smartTriggerName = ""
+                                    },
+                                    enabled = cleanName.isNotBlank() && spotsLeft > 0,
+                                    shape = RoundedCornerShape(999.dp),
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = MaterialTheme.colorScheme.primary,
+                                        contentColor = MaterialTheme.colorScheme.onPrimary
+                                    ),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Icon(
+                                        imageVector = PieneIcons.Sparkles,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    Spacer(Modifier.width(8.dp))
+                                    Text("Add Smart Trigger")
+                                }
+                            }
+                        }
+
+                        if (existingTriggers.isNotEmpty()) {
+                            item {
+                                Text(
+                                    text = "YOUR SMART TRIGGERS",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.padding(top = 8.dp, bottom = 2.dp, start = 4.dp)
+                                )
+                            }
+                            items(existingTriggers, key = { "existing_smart_${it.smartTriggerId ?: it.id}" }) { existing ->
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(18.dp))
+                                        .background(MaterialTheme.colorScheme.surfaceContainer)
+                                        .clickable(enabled = spotsLeft > 0) {
+                                            onPickSlice(
+                                                PieSliceItem(
+                                                    kind = SliceKind.SMART_TRIGGER,
+                                                    label = existing.label,
+                                                    subtitle = "Smart trigger",
+                                                    smartTriggerId = existing.smartTriggerId ?: existing.id,
+                                                    smartIconKey = existing.smartIconKey ?: "bolt"
+                                                )
+                                            )
+                                        }
+                                        .padding(horizontal = 16.dp, vertical = 12.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    PieneIconBadge(
+                                        icon = ringIconForKey(existing.smartIconKey ?: "bolt"),
+                                        size = 40.dp
+                                    )
+                                    Spacer(Modifier.width(14.dp))
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = existing.label,
+                                            style = MaterialTheme.typography.titleMedium,
+                                            color = MaterialTheme.colorScheme.onSurface
+                                        )
+                                        Text(
+                                            text = "Smart trigger · ${existing.smartTriggerId ?: existing.id}",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
                                     }
                                 }
                             }

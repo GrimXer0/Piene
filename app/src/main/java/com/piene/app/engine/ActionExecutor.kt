@@ -22,6 +22,7 @@ import android.provider.Settings
 import android.view.KeyEvent
 import android.view.inputmethod.InputMethodManager
 import android.widget.Toast
+import com.piene.app.extension.PieneSmartBridge
 import com.piene.app.model.BuiltInAction
 import com.piene.app.model.ModuleType
 import com.piene.app.model.PieSliceItem
@@ -88,6 +89,10 @@ object ActionExecutor {
             ModuleType.MODES -> isAnyModeOrDndActive(context)
             else -> false
         }
+        SliceKind.SMART_TRIGGER -> PieneSmartBridge.isTriggerActive(
+            slice.smartTriggerId ?: slice.id,
+            slice.label
+        )
         else -> false
     }
 
@@ -206,6 +211,17 @@ object ActionExecutor {
                     packageName = slice.appPackage,
                     shortcutId = slice.shortcutId,
                     intentUri = slice.shortcutIntentUri
+                )
+            }
+            SliceKind.SMART_TRIGGER -> {
+                if (isDeviceLocked(context)) {
+                    toast(context, "Unlock device first")
+                    return
+                }
+                PieneSmartBridge.emitCustomTrigger(
+                    context = context,
+                    label = slice.label,
+                    triggerId = slice.smartTriggerId ?: slice.id
                 )
             }
             SliceKind.RING, SliceKind.MODULE -> {

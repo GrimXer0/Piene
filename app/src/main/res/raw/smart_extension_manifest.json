@@ -1,0 +1,531 @@
+{
+  "id": "piene",
+  "name": "Piene Edge Pie",
+  "version": "1.0.10",
+  "versionCode": 38,
+  "minApiVersion": 1,
+  "minAndroidSdk": 29,
+  "author": "GrimXer0",
+  "description": "Control Piene's edge pie menu from Smart automations (show/hide and reorder slices, light up custom trigger slices, enable/pause, open/close pie, switch outer ring, change edges, theme, visibility, thumb reach, app exclusions, and run pie actions) and trigger Smart flows from custom trigger slices, slices, sliders, and menu states.",
+  "category": "Navigation",
+  "icon": "gesture",
+  "capabilities": ["APK", "EVENTS"],
+  "supportsDiagnostics": true,
+  "variables": [
+    {
+      "key": "piene_active",
+      "label": "Piene Active",
+      "description": "Whether Piene's edge handles are enabled and not paused (true/false)"
+    },
+    {
+      "key": "piene_paused",
+      "label": "Piene Paused",
+      "description": "Whether Piene is currently paused (true/false)"
+    },
+    {
+      "key": "piene_pie_open",
+      "label": "Pie Menu Open",
+      "description": "Whether the Piene radial overlay is currently open (true/false)"
+    },
+    {
+      "key": "piene_handles_count",
+      "label": "Active Handles",
+      "description": "Number of live edge handles currently attached (0, 1, or 2)"
+    },
+    {
+      "key": "piene_last_side",
+      "label": "Last Opened Side",
+      "description": "Side the pie menu was last opened from (Left or Right)"
+    },
+    {
+      "key": "piene_last_slice",
+      "label": "Last Slice Label",
+      "description": "Label of the last slice executed from Piene"
+    },
+    {
+      "key": "piene_last_slice_kind",
+      "label": "Last Slice Kind",
+      "description": "Kind of the last executed slice (Action, App, or Shortcut)"
+    },
+    {
+      "key": "piene_last_action",
+      "label": "Last Action / Package",
+      "description": "Built-in action ID or package name of the last executed slice"
+    },
+    {
+      "key": "piene_last_slider",
+      "label": "Last Slider",
+      "description": "Last curved slider adjusted in Piene"
+    },
+    {
+      "key": "piene_last_slider_value",
+      "label": "Last Slider Value",
+      "description": "Final percentage of the last adjusted curved slider",
+      "unit": "%"
+    },
+    {
+      "key": "piene_last_trigger",
+      "label": "Last Custom Trigger Slice",
+      "description": "Name of the last Smart Trigger slice tapped in Piene"
+    },
+    {
+      "key": "piene_last_trigger_id",
+      "label": "Last Custom Trigger ID",
+      "description": "ID of the last Smart Trigger slice tapped in Piene"
+    },
+    {
+      "key": "piene_outer_ring",
+      "label": "Active Outer Ring",
+      "description": "Name of the active outer ring, or Off if disabled"
+    },
+    {
+      "key": "piene_visible_slices",
+      "label": "Visible Slices",
+      "description": "Comma-separated labels of currently visible main pie slices from top to bottom"
+    },
+    {
+      "key": "piene_visible_slice_count",
+      "label": "Visible Slice Count",
+      "description": "Number of main pie slices currently visible"
+    }
+  ],
+  "states": [
+    {
+      "id": "piene_active",
+      "label": "Piene Active",
+      "description": "Active while Piene is enabled, unpaused, and its Accessibility Service is running",
+      "icon": "gesture"
+    },
+    {
+      "id": "pie_open",
+      "label": "Piene Pie Menu Open",
+      "description": "Active while the Piene radial pie overlay is visible on screen",
+      "icon": "apps"
+    }
+  ],
+  "triggers": [
+    {
+      "id": "custom_trigger",
+      "label": "Custom Trigger Slice",
+      "description": "Fires when you tap one of your custom Smart Trigger slices in Piene",
+      "icon": "bolt",
+      "params": [
+        {
+          "key": "trigger_name",
+          "label": "Trigger Slice",
+          "type": "SELECT",
+          "defaultValue": "Any",
+          "dynamicOptions": true
+        }
+      ],
+      "outputVars": ["piene_last_trigger", "piene_last_trigger_id"]
+    },
+    {
+      "id": "pie_opened",
+      "label": "Pie Menu Opened",
+      "description": "Fires when the Piene radial menu opens",
+      "icon": "gesture",
+      "params": [
+        {
+          "key": "side",
+          "label": "Side",
+          "type": "SELECT",
+          "defaultValue": "Any",
+          "options": ["Any", "Left", "Right"]
+        }
+      ],
+      "outputVars": ["piene_last_side", "piene_pie_open"]
+    },
+    {
+      "id": "pie_closed",
+      "label": "Pie Menu Closed",
+      "description": "Fires when the Piene radial menu closes",
+      "icon": "gesture",
+      "params": [],
+      "outputVars": ["piene_pie_open"]
+    },
+    {
+      "id": "slice_selected",
+      "label": "Pie Slice Executed",
+      "description": "Fires whenever you select and run a slice in Piene",
+      "icon": "bolt",
+      "params": [
+        {
+          "key": "slice_label",
+          "label": "Slice Label (blank = any)",
+          "type": "TEXT",
+          "defaultValue": "",
+          "placeholder": "Exact slice label or leave blank for any"
+        },
+        {
+          "key": "slice_kind",
+          "label": "Slice Kind",
+          "type": "SELECT",
+          "defaultValue": "Any",
+          "options": ["Any", "Action", "App", "Shortcut"]
+        }
+      ],
+      "outputVars": ["piene_last_slice", "piene_last_slice_kind", "piene_last_action"]
+    },
+    {
+      "id": "slider_changed",
+      "label": "Pie Slider Adjusted",
+      "description": "Fires when you finish dragging a curved outer slider in Piene",
+      "icon": "settings",
+      "params": [
+        {
+          "key": "slider_kind",
+          "label": "Slider",
+          "type": "SELECT",
+          "defaultValue": "Any",
+          "options": ["Any", "Brightness", "Media volume", "Ring volume", "Alarm volume", "Flashlight", "Media seek"]
+        }
+      ],
+      "outputVars": ["piene_last_slider", "piene_last_slider_value"]
+    },
+    {
+      "id": "status_changed",
+      "label": "Piene Active / Paused Changed",
+      "description": "Fires when Piene switches between active and paused/disabled",
+      "icon": "bolt",
+      "params": [
+        {
+          "key": "status",
+          "label": "Status",
+          "type": "SELECT",
+          "defaultValue": "Any",
+          "options": ["Any", "Active", "Paused"]
+        }
+      ],
+      "outputVars": ["piene_active", "piene_paused"]
+    }
+  ],
+  "actions": [
+    {
+      "id": "set_trigger_state",
+      "label": "Piene: Set Trigger Slice State",
+      "description": "Light up or dim a custom Smart Trigger slice in Piene (and optionally update its label)",
+      "icon": "bolt",
+      "executionType": "NATIVE_IPC",
+      "params": [
+        {
+          "key": "trigger_name",
+          "label": "Trigger Slice",
+          "type": "SELECT",
+          "defaultValue": "",
+          "dynamicOptions": true
+        },
+        {
+          "key": "active",
+          "label": "Active Highlight",
+          "type": "SELECT",
+          "defaultValue": "Toggle",
+          "options": ["On", "Off", "Toggle", "Keep"]
+        },
+        {
+          "key": "label",
+          "label": "Updated Label (optional)",
+          "type": "TEXT",
+          "defaultValue": "",
+          "placeholder": "Leave blank to keep current label"
+        }
+      ]
+    },
+    {
+      "id": "set_slice_visibility",
+      "label": "Piene: Show / Hide Slice",
+      "description": "Show, hide, or toggle a specific pie slice (or All) without deleting it",
+      "icon": "apps",
+      "executionType": "NATIVE_IPC",
+      "params": [
+        {
+          "key": "slice_name",
+          "label": "Slice",
+          "type": "SELECT",
+          "defaultValue": "",
+          "dynamicOptions": true
+        },
+        {
+          "key": "visibility",
+          "label": "Visibility",
+          "type": "SELECT",
+          "defaultValue": "Toggle",
+          "options": ["Show", "Hide", "Toggle"]
+        }
+      ]
+    },
+    {
+      "id": "set_visible_slices",
+      "label": "Piene: Set Visible Slices Preset",
+      "description": "Show only a specific set of slices (or hide/show a list, or show all) and optionally reorder them to match",
+      "icon": "apps",
+      "executionType": "NATIVE_IPC",
+      "params": [
+        {
+          "key": "slices",
+          "label": "Slices (comma-separated names)",
+          "type": "TEXT",
+          "defaultValue": "",
+          "placeholder": "e.g. Lights, Back, Home, Now playing"
+        },
+        {
+          "key": "mode",
+          "label": "Mode",
+          "type": "SELECT",
+          "defaultValue": "Show only listed",
+          "options": ["Show only listed", "Hide listed", "Show listed", "Show all"]
+        },
+        {
+          "key": "reorder_to_match",
+          "label": "Reorder Listed Slices to Top",
+          "type": "SELECT",
+          "defaultValue": "Yes",
+          "options": ["Yes", "No"]
+        }
+      ]
+    },
+    {
+      "id": "move_slice",
+      "label": "Piene: Move Slice Position",
+      "description": "Move a slice to First, Last, Up, Down, or a specific slot number (1–10)",
+      "icon": "gesture",
+      "executionType": "NATIVE_IPC",
+      "params": [
+        {
+          "key": "slice_name",
+          "label": "Slice",
+          "type": "SELECT",
+          "defaultValue": "",
+          "dynamicOptions": true
+        },
+        {
+          "key": "position",
+          "label": "Position",
+          "type": "SELECT",
+          "defaultValue": "First",
+          "options": ["First", "Last", "Up", "Down", "Slot 1", "Slot 2", "Slot 3", "Slot 4", "Slot 5", "Slot 6", "Slot 7", "Slot 8", "Slot 9", "Slot 10"]
+        }
+      ]
+    },
+    {
+      "id": "set_slice_order",
+      "label": "Piene: Set Slice Order",
+      "description": "Reorder main pie slices from top to bottom (unlisted slices remain after in their existing order)",
+      "icon": "gesture",
+      "executionType": "NATIVE_IPC",
+      "params": [
+        {
+          "key": "order",
+          "label": "Slice Order (comma-separated)",
+          "type": "TEXT",
+          "defaultValue": "",
+          "placeholder": "e.g. Back, Home, Recents, Apps"
+        }
+      ]
+    },
+    {
+      "id": "set_enabled",
+      "label": "Piene: Enable / Pause / Toggle",
+      "description": "Enable, pause, or toggle Piene's edge handles",
+      "icon": "gesture",
+      "executionType": "NATIVE_IPC",
+      "params": [
+        {
+          "key": "mode",
+          "label": "Mode",
+          "type": "SELECT",
+          "defaultValue": "Toggle",
+          "options": ["Enable", "Pause", "Toggle"]
+        }
+      ]
+    },
+    {
+      "id": "open_pie",
+      "label": "Piene: Open Pie Menu",
+      "description": "Open the Piene radial overlay programmatically from a Smart trigger",
+      "icon": "apps",
+      "executionType": "NATIVE_IPC",
+      "params": [
+        {
+          "key": "side",
+          "label": "Edge Side",
+          "type": "SELECT",
+          "defaultValue": "Right",
+          "options": ["Right", "Left"]
+        },
+        {
+          "key": "height_percent",
+          "label": "Vertical Position (%)",
+          "type": "NUMBER",
+          "defaultValue": "50"
+        }
+      ]
+    },
+    {
+      "id": "dismiss_pie",
+      "label": "Piene: Close Pie Menu",
+      "description": "Close the Piene radial overlay if it is currently open",
+      "icon": "stop",
+      "executionType": "NATIVE_IPC",
+      "params": []
+    },
+    {
+      "id": "set_edges",
+      "label": "Piene: Active Edges",
+      "description": "Choose which screen edges show Piene's swipe handles",
+      "icon": "touch",
+      "executionType": "NATIVE_IPC",
+      "params": [
+        {
+          "key": "edges",
+          "label": "Edges",
+          "type": "SELECT",
+          "defaultValue": "Both",
+          "options": ["Both", "Right only", "Left only"]
+        }
+      ]
+    },
+    {
+      "id": "set_outer_ring",
+      "label": "Piene: Set Outer Ring",
+      "description": "Enable, disable, or switch which custom ring appears on Piene's outer ring",
+      "icon": "apps",
+      "executionType": "NATIVE_IPC",
+      "params": [
+        {
+          "key": "state",
+          "label": "Outer Ring State",
+          "type": "SELECT",
+          "defaultValue": "On",
+          "options": ["On", "Off", "Toggle"]
+        },
+        {
+          "key": "ring_name",
+          "label": "Ring Name (optional)",
+          "type": "SELECT",
+          "defaultValue": "",
+          "dynamicOptions": true
+        }
+      ]
+    },
+    {
+      "id": "set_theme",
+      "label": "Piene: Set Theme & Motion",
+      "description": "Adjust Piene's light/dark mode, pie style, Material You dynamic color, or motion animation",
+      "icon": "sparkle",
+      "executionType": "NATIVE_IPC",
+      "params": [
+        {
+          "key": "theme_mode",
+          "label": "Theme Mode",
+          "type": "SELECT",
+          "defaultValue": "Keep",
+          "options": ["Keep", "System", "Dark", "Light"]
+        },
+        {
+          "key": "pie_style",
+          "label": "Pie Style",
+          "type": "SELECT",
+          "defaultValue": "Keep",
+          "options": ["Keep", "Expressive", "Solid"]
+        },
+        {
+          "key": "dynamic_color",
+          "label": "Dynamic Color (M3E)",
+          "type": "SELECT",
+          "defaultValue": "Keep",
+          "options": ["Keep", "On", "Off"]
+        },
+        {
+          "key": "motion_style",
+          "label": "Motion Style",
+          "type": "SELECT",
+          "defaultValue": "Keep",
+          "options": ["Keep", "Fan", "Sweep", "Ripple", "Cascade", "Flip", "Gather", "Scale", "Fade"]
+        }
+      ]
+    },
+    {
+      "id": "set_handle_visibility",
+      "label": "Piene: Handle Visibility & Pie Size",
+      "description": "Change edge handle opacity and/or pie diameter (leave blank to keep current value)",
+      "icon": "display",
+      "executionType": "NATIVE_IPC",
+      "params": [
+        {
+          "key": "visibility_percent",
+          "label": "Handle Visibility (0–100%)",
+          "type": "NUMBER",
+          "defaultValue": ""
+        },
+        {
+          "key": "pie_size_dp",
+          "label": "Pie Size (120–300 dp)",
+          "type": "NUMBER",
+          "defaultValue": ""
+        }
+      ]
+    },
+    {
+      "id": "set_reach_boost",
+      "label": "Piene: Thumb Reach Boost",
+      "description": "Adjust radial thumb reach multiplier (100–180%) or in-place sub-ring mode",
+      "icon": "gesture",
+      "executionType": "NATIVE_IPC",
+      "params": [
+        {
+          "key": "reach_percent",
+          "label": "Reach Boost (100–180%)",
+          "type": "NUMBER",
+          "defaultValue": "125"
+        },
+        {
+          "key": "in_place_sub_rings",
+          "label": "Open Sub-Rings In Place",
+          "type": "SELECT",
+          "defaultValue": "Keep",
+          "options": ["Keep", "On", "Off"]
+        }
+      ]
+    },
+    {
+      "id": "run_action",
+      "label": "Piene: Run Built-in Action",
+      "description": "Execute a built-in Piene action (respects lock-screen protection)",
+      "icon": "bolt",
+      "executionType": "NATIVE_IPC",
+      "params": [
+        {
+          "key": "action",
+          "label": "Action",
+          "type": "SELECT",
+          "defaultValue": "Flashlight",
+          "dynamicOptions": true
+        }
+      ]
+    },
+    {
+      "id": "set_paused_for_app",
+      "label": "Piene: Exclude / Allow App",
+      "description": "Add or remove an app package from Piene's auto-pause excluded list",
+      "icon": "shield",
+      "executionType": "NATIVE_IPC",
+      "params": [
+        {
+          "key": "package_name",
+          "label": "App Package Name",
+          "type": "TEXT",
+          "defaultValue": "{{foreground_app}}",
+          "placeholder": "com.example.app or {{foreground_app}}"
+        },
+        {
+          "key": "excluded",
+          "label": "Mode",
+          "type": "SELECT",
+          "defaultValue": "Exclude",
+          "options": ["Exclude", "Allow", "Toggle"]
+        }
+      ]
+    }
+  ]
+}

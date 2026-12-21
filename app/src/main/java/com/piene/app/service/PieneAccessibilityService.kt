@@ -27,6 +27,7 @@ import androidx.compose.material3.dynamicLightColorScheme
 import androidx.core.content.ContextCompat
 import com.piene.app.PieneApplication
 import com.piene.app.engine.ActionExecutor
+import com.piene.app.extension.PieneSmartBridge
 import com.piene.app.model.AppThemeMode
 import com.piene.app.model.PieneConfig
 import com.piene.app.model.PieSliceItem
@@ -250,14 +251,25 @@ class PieneAccessibilityService : AccessibilityService() {
 
     private fun refreshOverlaysForCurrentContext() {
         val cfg = currentConfig
+        val outerRingName = if (cfg.outerRingEnabled) {
+            (cfg.rings.firstOrNull { it.id == cfg.outerRingId } ?: cfg.rings.firstOrNull())?.name ?: "Off"
+        } else "Off"
         if (!cfg.enabled || cfg.paused) {
             removeAllOverlays()
+            PieneSmartBridge.syncActiveState(this, active = false, paused = cfg.paused, handlesCount = 0, outerRingName = outerRingName)
             return
         }
         if (shouldSuppressForContext(cfg, lastForegroundPkg)) {
             removeAllOverlays()
         } else {
             syncEdgeHandles(cfg)
+            PieneSmartBridge.syncActiveState(
+                this,
+                active = true,
+                paused = false,
+                handlesCount = _activeHandlesCount.value,
+                outerRingName = outerRingName
+            )
         }
     }
 
@@ -522,6 +534,17 @@ class PieneAccessibilityService : AccessibilityService() {
         }.getOrNull()
     }
 
+    internal fun openPieProgrammatically(isRightEdge: Boolean, heightPercent: Int) {
+        val (screenW, screenH) = getScreenSize()
+        val rawX = if (isRightEdge) screenW.toFloat() else 0f
+        val rawY = screenH * (heightPercent.coerceIn(12, 88) / 100f)
+        openPieOverlay(isRightEdge, rawX, rawY)
+    }
+
+    internal fun dismissPieProgrammatically() {
+        pieOverlay?.closeAnimated() ?: dismissPieOverlay()
+    }
+
     private fun openPieOverlay(isRightEdge: Boolean, rawX: Float, rawY: Float) {
         dismissPieOverlay()
         val (screenW, screenH) = getScreenSize()
@@ -566,6 +589,7 @@ class PieneAccessibilityService : AccessibilityService() {
             windowManager.addView(view, lp)
             pieOverlay = view
             pieOverlayLp = lp
+            PieneSmartBridge.emitPieOpened(this, isRightEdge)
 
             makePieTouchableRunnable?.let { mainHandler.removeCallbacks(it) }
             val enableTouch = Runnable {
@@ -588,6 +612,7 @@ class PieneAccessibilityService : AccessibilityService() {
     private fun handleSliceExecution(slice: PieSliceItem) {
         if (slice.kind == SliceKind.MODULE || slice.kind == SliceKind.RING) return
         ActionExecutor.executeSlice(this, slice)
+        PieneSmartBridge.emitSliceSelected(this, slice)
     }
 
     private fun dismissPieOverlay() {
@@ -596,7 +621,10 @@ class PieneAccessibilityService : AccessibilityService() {
         val old = pieOverlay
         pieOverlay = null
         pieOverlayLp = null
-        old?.let { safeRemoveView(it) }
+        old?.let {
+            safeRemoveView(it)
+            PieneSmartBridge.emitPieClosed(this)
+        }
         leftHandle?.setPieOpen(false)
         rightHandle?.setPieOpen(false)
     }

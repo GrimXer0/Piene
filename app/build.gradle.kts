@@ -22,11 +22,11 @@ android {
     compileSdk = 36
 
     defaultConfig {
-        applicationId = "com.piene.app"
+        applicationId = "com.grimxer0.piene"
         minSdk = 29
         targetSdk = 35
-        versionCode = 37
-        versionName = "1.0.9"
+        versionCode = 38
+        versionName = "1.0.10"
 
         vectorDrawables {
             useSupportLibrary = true
@@ -41,9 +41,9 @@ android {
             keyPassword = "android"
         }
         create("release") {
-            val releaseStorePassword = (System.getenv("PIENE_STORE_PASSWORD") as String?)
+            val releaseStorePassword = System.getenv("PIENE_STORE_PASSWORD")
                 ?: keystoreProperties.getProperty("storePassword")
-            val releaseKeyPassword = (System.getenv("PIENE_KEY_PASSWORD") as String?)
+            val releaseKeyPassword = System.getenv("PIENE_KEY_PASSWORD")
                 ?: keystoreProperties.getProperty("keyPassword")
             if (releaseStorePassword != null && releaseKeyPassword != null) {
                 val rawStorePath = System.getenv("PIENE_STORE_FILE")

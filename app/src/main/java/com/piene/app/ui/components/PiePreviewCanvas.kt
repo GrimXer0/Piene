@@ -167,7 +167,9 @@ fun PienePiePreviewCard(
     var previewSeekFraction by remember { mutableFloatStateOf(0.42f) }
     var manualReplayTrigger by remember { mutableIntStateOf(0) }
 
-    LaunchedEffect(highlightedIndex, config.slices.size) {
+    val visibleSlices = remember(config.slices) { config.visibleSlices() }
+
+    LaunchedEffect(highlightedIndex, visibleSlices.size) {
         localSliceHighlight = highlightedIndex
         userCollapsedSliceIdx = -1
         isScrubbingPreviewSeek = false
@@ -179,17 +181,17 @@ fun PienePiePreviewCard(
     }
 
     val effectiveSliceIdx = if (onSliceTap != null) highlightedIndex else localSliceHighlight
-    val safeSliceIdx = effectiveSliceIdx.takeIf { it in config.slices.indices } ?: -1
-    val activeSlice = config.slices.getOrNull(safeSliceIdx)
+    val safeSliceIdx = effectiveSliceIdx.takeIf { it in visibleSlices.indices } ?: -1
+    val activeSlice = visibleSlices.getOrNull(safeSliceIdx)
 
     val activeSliceIds by produceState<Set<String>>(
         initialValue = emptySet(),
-        key1 = config.slices,
+        key1 = visibleSlices,
         key2 = config.rings
     ) {
         value = withContext(Dispatchers.IO) {
             buildSet {
-                config.slices.forEach { s ->
+                visibleSlices.forEach { s ->
                     if (ActionExecutor.isSliceActive(context, s)) add(s.id)
                 }
                 config.rings.forEach { ring ->
@@ -432,8 +434,8 @@ fun PienePiePreviewCard(
         activeOuterRing != null && highlightedOuterRingIdx in activeOuterRing.items.indices -> {
             activeOuterRing.items[highlightedOuterRingIdx].label
         }
-        safeSliceIdx in config.slices.indices -> {
-            val s = config.slices[safeSliceIdx]
+        safeSliceIdx in visibleSlices.indices -> {
+            val s = visibleSlices[safeSliceIdx]
             if (s.kind == SliceKind.RING || s.kind == SliceKind.MODULE) "${s.label} ›" else s.label
         }
         else -> null
@@ -660,12 +662,12 @@ fun PienePiePreviewCard(
                         }
 
                         // 4. Tap on Main Pie slices
-                        if (config.slices.isNotEmpty() && dist in (metrics.innerR * 0.85f)..(metrics.outerR + 14f * metrics.unitPx)) {
+                        if (visibleSlices.isNotEmpty() && dist in (metrics.innerR * 0.85f)..(metrics.outerR + 14f * metrics.unitPx)) {
                             val totalSpan = PieMenuGeometry.computeTotalSpanDeg()
                             val startRel = -totalSpan / 2f
-                            val step = totalSpan / config.slices.size
+                            val step = totalSpan / visibleSlices.size
                             val idx = ((relDeg - startRel) / step).toInt()
-                            if (idx in config.slices.indices) {
+                            if (idx in visibleSlices.indices) {
                                 activeSliderSlot = null
                                 highlightedOuterRingIdx = -1
                                 isScrubbingPreviewSeek = false
@@ -679,7 +681,7 @@ fun PienePiePreviewCard(
                 }
         ) {
             val nc = drawContext.canvas.nativeCanvas
-            val slices = config.slices
+            val slices = visibleSlices
             val isSolidMerged = activeTheme == PieThemeId.SOLID
             val rp = expansionProgress.coerceIn(0f, 1f)
 
@@ -1260,7 +1262,7 @@ fun PienePiePreviewCard(
                 config.nowPlaying.coverMode == NowPlayingCoverMode.IN_CENTER &&
                 rp > 0.05f
             val activeHubLabel = if (config.look.showLabelInCenter && !showCenterAlbumArt) {
-                tooltipLabel ?: if (compact) config.slices.getOrNull(safeSliceIdx)?.label else null
+                tooltipLabel ?: if (compact) visibleSlices.getOrNull(safeSliceIdx)?.label else null
             } else null
             val showLabelInHub = !activeHubLabel.isNullOrBlank()
             val hubAlphaMul = if (showLabelInHub) maxOf(mainAlphaMul, rp * baseAlphaMul) else mainAlphaMul
@@ -1824,10 +1826,11 @@ private fun computePreviewMetrics(
     val sInner = (if (hasOuterRing) orOuter + 6f * unitPx else outerR + 8f * unitPx)
     val sOuter = sInner + bandThickDp * unitPx
 
-    val (cx, cy) = if (zoomToHighlighted && highlightedIndex in config.slices.indices) {
+    val visibleSlices = config.visibleSlices()
+    val (cx, cy) = if (zoomToHighlighted && highlightedIndex in visibleSlices.indices) {
         val totalSpan = PieMenuGeometry.computeTotalSpanDeg()
         val startRel = -totalSpan / 2f
-        val step = totalSpan / config.slices.size
+        val step = totalSpan / visibleSlices.size
         val relCenter = startRel + (highlightedIndex + 0.5f) * step
         val centerAngleDeg = if (orientation == PiePreviewOrientation.RIGHT_EDGE) 180f - relCenter else 270f - relCenter
         val rad = Math.toRadians(centerAngleDeg.toDouble())
@@ -1950,7 +1953,7 @@ private suspend fun loadModulePreviewPayload(
 }
 
 private fun computeSliceCenterRel(config: PieneConfig, isSolid: Boolean, sliceIndex: Int): Float {
-    val count = config.slices.size.coerceAtLeast(1)
+    val count = config.visibleSlices().size.coerceAtLeast(1)
     val totalSpan = PieMenuGeometry.computeTotalSpanDeg()
     val gapDeg = PieMenuGeometry.computeSliceGapDeg(isSolid, config.look.currentCustomization().sliceGapDp)
     val sliceSweep = ((totalSpan / count) - gapDeg).coerceAtLeast(6f)

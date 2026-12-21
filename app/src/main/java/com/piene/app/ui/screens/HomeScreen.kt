@@ -246,13 +246,14 @@ private fun PracticeShowcaseCard(
     config: PieneConfig,
     onOpenPractice: () -> Unit
 ) {
-    val sliceCount = config.slices.size
+    val visibleSlices = remember(config.slices) { config.visibleSlices() }
+    val sliceCount = visibleSlices.size
     val lifecycleOwner = LocalLifecycleOwner.current
     var highlightedIdx by remember { mutableIntStateOf(0) }
     var expandedSubOverride by remember { mutableStateOf<Int?>(null) }
     var interactionNonce by remember { mutableIntStateOf(0) }
 
-    LaunchedEffect(lifecycleOwner, config.slices, config.rings, interactionNonce) {
+    LaunchedEffect(lifecycleOwner, visibleSlices, config.rings, interactionNonce) {
         if (sliceCount <= 0) {
             highlightedIdx = -1
             expandedSubOverride = null
@@ -266,7 +267,7 @@ private fun PracticeShowcaseCard(
                 delay(3600L)
             }
             while (true) {
-                val current = config.slices.getOrNull(highlightedIdx)
+                val current = visibleSlices.getOrNull(highlightedIdx)
                 val expandedItemCount = when (current?.kind) {
                     com.piene.app.model.SliceKind.RING ->
                         config.rings.firstOrNull { it.id == current.ringId }?.items?.size ?: 0

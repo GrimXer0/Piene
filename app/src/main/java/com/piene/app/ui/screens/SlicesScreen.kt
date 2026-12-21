@@ -176,15 +176,24 @@ fun SlicesScreen(
 
         // Live Interactive Pie Preview (matching Screenshot 2)
         item {
+            val visibleSlices = remember(config.slices) { config.visibleSlices() }
+            val selectedSliceId = config.slices.getOrNull(safeSelected)?.id
+            val previewHighlightedIdx = if (selectedSliceId != null) {
+                visibleSlices.indexOfFirst { it.id == selectedSliceId }
+            } else -1
             PienePiePreviewCard(
                 config = config,
-                highlightedIndex = if (config.slices.isNotEmpty()) safeSelected else -1,
+                highlightedIndex = previewHighlightedIdx,
                 orientation = PiePreviewOrientation.BOTTOM_EDGE,
                 height = 212.dp,
                 autoExpandHighlighted = allowPreviewExpand && draggingSliceId == null,
-                onSliceTap = { idx ->
-                    selectedIdx = idx
-                    allowPreviewExpand = true
+                onSliceTap = { visIdx ->
+                    val tappedId = visibleSlices.getOrNull(visIdx)?.id
+                    val fullIdx = if (tappedId != null) config.slices.indexOfFirst { it.id == tappedId } else -1
+                    if (fullIdx >= 0) {
+                        selectedIdx = fullIdx
+                        allowPreviewExpand = true
+                    }
                 }
             )
         }
@@ -555,6 +564,7 @@ fun SlicesScreen(
                                     addSheetInitialTab = when (editingTarget.kind) {
                                         SliceKind.APP -> AddSliceTab.APPS
                                         SliceKind.SHORTCUT -> AddSliceTab.SHORTCUTS
+                                        SliceKind.SMART_TRIGGER -> AddSliceTab.SMART
                                         else -> AddSliceTab.ACTIONS
                                     }
                                     showAddSheet = true
@@ -630,6 +640,16 @@ fun SlicesScreen(
                         modifier = Modifier.padding(horizontal = 4.dp)
                     )
                 }
+
+                PieneSwitchCardRow(
+                    icon = PieneIcons.Layers,
+                    title = "Visible in pie",
+                    subtitle = if (editingTarget.hidden) "Hidden from the live pie menu" else "Shown in the live pie menu",
+                    checked = !editingTarget.hidden,
+                    onCheckedChange = { visible ->
+                        onReplaceSlice(editingTarget.id, editingTarget.copy(hidden = !visible))
+                    }
+                )
 
                 // Bottom bar: Remove slice (left) + Done pill (right)
                 Row(
@@ -893,6 +913,7 @@ private fun SliceRowCard(
             .fillMaxWidth()
             .graphicsLayer {
                 translationY = dragOffsetY
+                alpha = if (slice.hidden && !isDragging) 0.56f else 1f
                 if (isDragging) {
                     scaleX = 1.02f
                     scaleY = 1.02f
@@ -942,9 +963,14 @@ private fun SliceRowCard(
                 fontWeight = if (active) FontWeight.Bold else FontWeight.SemiBold,
                 color = titleColor
             )
-            if (slice.subtitle.isNotBlank()) {
+            val displaySubtitle = when {
+                slice.hidden && slice.subtitle.isNotBlank() -> "${slice.subtitle} · Hidden"
+                slice.hidden -> "Hidden"
+                else -> slice.subtitle
+            }
+            if (displaySubtitle.isNotBlank()) {
                 Text(
-                    text = slice.subtitle,
+                    text = displaySubtitle,
                     style = MaterialTheme.typography.bodySmall,
                     color = subtitleColor
                 )
